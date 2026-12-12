@@ -8,17 +8,17 @@ const REVIEW_REPO = "novel-review-prompt-book";
 function parseNovelIndex(markdown) {
   const rows = [];
   for (const line of markdown.split("\n")) {
-    const match = line.match(/^\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*$/);
+    const match = line.match(/^\|\s*([^|]+)\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*$/);
     if (!match) continue;
     const title = match[1].trim();
-    const folder = match[2].split("/")[0];
-    if (!folder || folder === "Folder" || folder.startsWith("---")) continue;
+    const folder = match[3].split("/")[0];
+    if (!folder || title === "Novel" || folder.startsWith("---")) continue;
     rows.push({
       title,
       folder,
-      genre: match[3].trim(),
-      status: match[4].trim(),
-      progress: match[5].trim()
+      genre: match[4].trim(),
+      status: match[5].trim(),
+      progress: match[6].trim()
     });
   }
   return rows;
