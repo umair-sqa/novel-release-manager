@@ -75,7 +75,7 @@ module.exports = async function handler(req, res) {
     const indexRows = parseNovelIndex(index);
     const novels = indexRows.map((row) => {
       const chapterFiles = files
-        .filter((file) => file.type === "blob" && file.path.startsWith(row.folder + "/07-CHAPTERS/") && /^CHAPTER-\d+.*\.md$/i.test(file.path))
+        .filter((file) => file.type === "blob" && file.path.startsWith(row.folder + "/07-CHAPTERS/") && /^CHAPTER-\d+.*\.md$/i.test(file.path.split("/").pop()))
         .sort((a, b) => a.path.localeCompare(b.path));
       const chapters = chapterFiles.map((file) => {
         const match = file.path.match(/CHAPTER-(\d+)/i);
