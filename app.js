@@ -12,6 +12,7 @@ let chapterSearch = "";
 let chapterNovelFilter = "all";
 let modalAction = null;
 let activeChapter = null;
+let readerChapter = null;
 let currentToken = sessionStorage.getItem("nrm_github_token") || "";
 let saveInProgress = false;
 
@@ -516,6 +517,8 @@ async function saveState() {
   }
 }
 function openModal(title, eyebrow, content, onSave) {
+  document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");
+  $("#modal-foot").style.display = "";
   $("#modal-title").textContent = title;
   $("#modal-eyebrow").textContent = eyebrow;
   $("#modal-content").innerHTML = content;
@@ -524,7 +527,10 @@ function openModal(title, eyebrow, content, onSave) {
 }
 function closeModal() {
   $("#modal-backdrop").classList.add("hidden");
+  document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");
+  $("#modal-foot").style.display = "";
   modalAction = null;
+  readerChapter = null;
 }
 $("#modal-close").addEventListener("click", closeModal);
 $("#modal-cancel").addEventListener("click", closeModal);
