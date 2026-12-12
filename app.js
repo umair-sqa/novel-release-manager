@@ -1,0 +1,493 @@
+const OWNER = "umair-sqa";
+const SOURCE_REPO = "my-novels";
+const WRITING_REPO = "novel-prompt-book";
+const REVIEW_REPO = "novel-review-prompt-book";
+const APP_REPO = "novel-release-manager";
+const DEFAULT_STATE = { version: 1, novels: {}, activity: [] };
+let dashboard = null;
+let releaseState = structuredClone(DEFAULT_STATE);
+let currentView = "overview";
+let chapterPage = 1;
+let chapterSearch = "";
+let chapterNovelFilter = "all";
+let modalAction = null;
+let activeChapter = null;
+let currentToken = sessionStorage.getItem("nrm_github_token") || "";
+let saveInProgress = false;
+
+const $ = (selector) => document.querySelector(selector);
+const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+const titleCase = (value) => String(value || "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+const allChapters = () => (dashboard?.novels || []).flatMap((novel) => novel.chapters.map((chapter) => ({ ...chapter, novel })));
+const novelState = (slug) => releaseState.novels[slug] || (releaseState.novels[slug] = { contract: {}, chapters: {}, reboots: [] });
+const getChapterState = (slug, number) => novelState(slug).chapters[number] || {};
+
+function toast(message) {
+  const node = $("#toast");
+  node.textContent = message;
+  node.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove("show"), 3200);
+}
+function setSyncLabel(message, tone) {
+  $("#sync-label").textContent = message;
+  const dot = document.querySelector(".sync-label .status-dot");
+  if (dot) dot.className = "status-dot " + (tone || "green");
+}
+async function request(url, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (currentToken) headers.Authorization = "Bearer " + currentToken;
+  const response = await fetch(url, { credentials: "same-origin", ...options, headers });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ").");
+  return data;
+}
+function showApp() {
+  $("#login-screen").classList.add("hidden");
+  $("#app").classList.remove("hidden");
+}
+function showLogin(message) {
+  $("#app").classList.add("hidden");
+  $("#login-screen").classList.remove("hidden");
+  if (message) $("#login-error").textContent = message;
+}
+async function init() {
+  try {
+    const session = await fetch("/api/session", { credentials: "same-origin" }).then((r) => r.json());
+    if (!session.configured) {
+      showLogin("Workspace access is not configured on the deployment yet.");
+      return;
+    }
+    if (!session.authenticated) return showLogin();
+    showApp();
+    await loadDashboard();
+  } catch {
+    showLogin("Unable to connect to the dashboard service. Refresh and try again.");
+  }
+}
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#login-error").textContent = "";
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
+  button.textContent = "Opening workspace…";
+  try {
+    await request("/api/session", { method: "POST", body: JSON.stringify({ password: $("#login-password").value }) });
+    $("#login-password").value = "";
+    showApp();
+    await loadDashboard();
+  } catch (error) {
+    $("#login-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.innerHTML = 'Open workspace <span>→</span>';
+  }
+});
+$("#logout-button").addEventListener("click", async () => {
+  await fetch("/api/session", { method: "DELETE", credentials: "same-origin" });
+  sessionStorage.removeItem("nrm_github_token");
+  currentToken = "";
+  showLogin();
+});
+$("#top-settings").addEventListener("click", () => navigate("settings"));
+$("#sync-button").addEventListener("click", () => loadDashboard(true));
+$("#main-nav").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-view]");
+  if (button) navigate(button.dataset.view);
+});
+
+async function loadDashboard(manual) {
+  setSyncLabel("Syncing GitHub…", "amber");
+  if (!dashboard && $("#view-content")) $("#view-content").innerHTML = '<div class="loading-state"><div class="spinner"></div><span>Reading manuscript and release records…</span></div>';
+  try {
+    dashboard = await request("/api/dashboard");
+    try {
+      const result = await request("/api/state");
+      releaseState = result.state || structuredClone(DEFAULT_STATE);
+      localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+    } catch (error) {
+      const cached = localStorage.getItem("nrm_release_state");
+      releaseState = cached ? JSON.parse(cached) : structuredClone(DEFAULT_STATE);
+      if (manual) toast("GitHub data refreshed. Release records are using this browser's local copy: " + error.message);
+    }
+    $("#nav-novel-count").textContent = dashboard.novels.length;
+    setSyncLabel("Synced " + new Date(dashboard.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "green");
+    updateNotice();
+    renderView();
+    if (manual) toast("GitHub repository synchronized.");
+  } catch (error) {
+    setSyncLabel("Sync failed", "red");
+    $("#view-content").innerHTML = '<div class="panel empty-state"><strong>Could not synchronize repositories</strong>' + esc(error.message) + '<p>Check access to the public novels repository and try again.</p><button class="button secondary" onclick="loadDashboard(true)">Retry sync</button></div>';
+  }
+}
+function updateNotice() {
+  const promptReady = dashboard.promptConnections.every((repo) => repo.connected);
+  const notice = $("#notice-strip");
+  if (!promptReady) {
+    notice.classList.remove("hidden");
+    notice.innerHTML = 'The novel repository is live. Connect a fine-grained GitHub token in <button class="text-link" data-goto="settings">Settings</button> to read the two private prompt repositories and sync release records across devices.';
+    notice.querySelector("[data-goto]").addEventListener("click", () => navigate("settings"));
+  } else {
+    notice.classList.add("hidden");
+  }
+}
+function navigate(view) {
+  currentView = view;
+  chapterPage = 1;
+  document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
+  const labels = { overview: "Overview", novels: "My novels", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
+  $("#page-title").textContent = labels[view] || "Overview";
+  renderView();
+}
+function renderView() {
+  if (!dashboard) return;
+  const views = { overview: renderOverview, novels: renderNovels, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
+  (views[currentView] || renderOverview)();
+}
+function heading(kicker, title, description, actions) {
+  return '<div class="page-heading"><div><div class="heading-kicker">' + esc(kicker) + '</div><h1>' + esc(title) + '</h1><p>' + esc(description) + '</p></div><div class="heading-actions">' + (actions || "") + '</div></div>';
+}
+function pill(text, tone = "gray") { return '<span class="pill ' + tone + '">' + esc(text) + '</span>'; }
+function novelCover(novel) {
+  const initials = novel.title.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  return '<div class="novel-cover">' + esc(initials) + '</div>';
+}
+function manuscriptLabel(novel) {
+  if (novel.folder === "naruto-the-world-madara-could-not-control") return "Serial release · Ch. 78–79 queued";
+  if (novel.folder === "the-last-winter-of-wyrm") return "Revision · Not publication-ready";
+  if (novel.folder === "the-shadow-that-cultivates") return "Paused · Rebuild planned";
+  if (novel.folder === "ember-of-the-fallen-leaf") return "Paused · Rebuild planned";
+  if (novel.folder === "wolf-sovereign") return "Drafting · Chapter 6 authority set";
+  return novel.status;
+}
+function statusTone(status) {
+  const value = String(status || "").toLowerCase();
+  if (value.includes("active") || value.includes("serial") || value.includes("drafting")) return "blue";
+  if (value.includes("paused") || value.includes("revision") || value.includes("hold") || value.includes("idea")) return "amber";
+  if (value.includes("complete") || value.includes("approved")) return "green";
+  return "gray";
+}
+function statCard(label, value, note, icon) {
+  return '<div class="stat-card"><div class="stat-top"><span>' + esc(label) + '</span><span class="stat-icon">' + icon + '</span></div><div class="stat-value">' + esc(value) + '</div><div class="stat-note">' + esc(note) + '</div></div>';
+}
+function renderOverview() {
+  const novels = dashboard.novels;
+  const totalChapters = novels.reduce((sum, novel) => sum + novel.chapterCount, 0);
+  const trackedPublished = allChapters().filter((chapter) => getChapterState(chapter.novel.folder, chapter.number).publicationStatus === "published").length;
+  const approved = allChapters().filter((chapter) => chapter.evidence.approval === "Approved" || getChapterState(chapter.novel.folder, chapter.number).approval === "approved").length;
+  const unverified = totalChapters - trackedPublished;
+  const actionItems = [];
+  const missingPrompt = dashboard.promptConnections.filter((repo) => !repo.connected);
+  if (missingPrompt.length) actionItems.push({ icon: "⌘", tone: "blue", title: "Connect private prompt repositories", detail: "Writing and review prompt books are not yet authenticated.", action: "settings", label: "Connect" });
+  const readyUnpublished = allChapters().filter((chapter) => getChapterState(chapter.novel.folder, chapter.number).approval === "approved" && getChapterState(chapter.novel.folder, chapter.number).publicationStatus !== "published");
+  if (readyUnpublished.length) actionItems.push({ icon: "↗", tone: "", title: readyUnpublished.length + " approved chapter records need publication review", detail: "Publication remains a manual WebNovel action.", action: "chapters", label: "Review" });
+  const unrecordedContracts = novels.filter((novel) => !novelState(novel.folder).contract.status || novelState(novel.folder).contract.status === "Not recorded").length;
+  if (unrecordedContracts) actionItems.push({ icon: "▣", tone: "", title: unrecordedContracts + " contract records not configured", detail: "No contract status is inferred from manuscript rebuilds.", action: "contracts", label: "Update" });
+  const notRecorded = novels.filter((novel) => !novelState(novel.folder).webNovelUrl).length;
+  if (notRecorded) actionItems.push({ icon: "◎", tone: "red", title: notRecorded + " WebNovel listings not linked", detail: "Add listing URLs to enable manual chapter reconciliation.", action: "webnovel", label: "Set up" });
+  const novelRows = novels.map((novel) => '<tr><td><div class="novel-cell">' + novelCover(novel) + '<div><strong>' + esc(novel.title) + '</strong><small>' + esc(novel.genre) + '</small></div></div></td><td>' + pill(novel.status, statusTone(novel.status)) + '</td><td><strong>' + novel.chapterCount + '</strong> <span class="muted">chapters</span></td><td><div style="max-width:150px"><div class="progress-track"><div class="progress-fill" style="width:' + Math.min(novel.chapterCount / Math.max(1, totalChapters) * 100 * 3, 100) + '%"></div></div><div class="progress-caption"><span>' + esc(manuscriptLabel(novel)) + '</span></div></div></td><td>' + pill(novelState(novel.folder).webNovelUrl ? "Listing linked" : "Not configured", novelState(novel.folder).webNovelUrl ? "green" : "gray") + '</td><td><button class="text-link" data-open-novel="' + esc(novel.folder) + '">View →</button></td></tr>').join("");
+  const pipelineRows = novels.slice(0, 5).map((novel) => {
+    const progress = novel.folder === "naruto-the-world-madara-could-not-control" ? 3 : novel.folder === "the-last-winter-of-wyrm" ? 2 : novel.folder === "ember-of-the-fallen-leaf" || novel.folder === "the-shadow-that-cultivates" ? 1 : 1;
+    const stages = [0, 1, 2, 3].map((n) => '<span class="stage-dot ' + (n < progress ? "done" : n === progress ? "current" : "") + '"></span>').join("");
+    return '<div class="pipeline-row"><div class="pipeline-title"><strong>' + esc(novel.title) + '</strong><small>' + novel.chapterCount + ' manuscript chapters</small></div><div class="pipeline-stage">' + stages + '</div><div class="pipeline-stage-label">' + esc(manuscriptLabel(novel).split("·")[0].trim()) + '</div></div>';
+  }).join("");
+  $("#view-content").innerHTML = heading("PORTFOLIO OVERVIEW", "Your stories, at a glance.", "A single place to see manuscript progress, release readiness and what needs your attention.", '<button class="button secondary" data-goto="chapters">Open chapter manager →</button>') +
+    '<div class="grid stats-grid">' +
+      statCard("Novels in portfolio", novels.length, "Discovered from NOVEL-INDEX.md", "▤") +
+      statCard("Manuscript chapters", totalChapters, "Files in each novel’s active chapter folder", "☷") +
+      statCard("Author-approved chapters", approved, "Only explicit approvals counted", "✓") +
+      statCard("WebNovel published", trackedPublished, trackedPublished ? "Manually recorded in the dashboard" : "No platform publication verified yet", "◎") +
+    '</div>' +
+    '<div class="section-grid"><section class="panel"><div class="panel-head"><div><h3>Novel portfolio</h3><p>Live manuscript inventory from GitHub main</p></div><button class="text-link" data-goto="novels">All novels →</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th>NOVEL</th><th>PROJECT STATUS</th><th>MANUSCRIPT</th><th>CURRENT POSITION</th><th>WEBNOVEL</th><th></th></tr></thead><tbody>' + novelRows + '</tbody></table></div></section>' +
+    '<section class="panel"><div class="panel-head"><div><h3>Needs your attention</h3><p>Items requiring setup or author action</p></div><span class="pill amber">' + actionItems.length + ' items</span></div><div class="panel-body action-list">' + (actionItems.length ? actionItems.map((item) => '<div class="action-item"><div class="action-mark ' + item.tone + '">' + item.icon + '</div><div><strong>' + esc(item.title) + '</strong><small>' + esc(item.detail) + '</small></div><button class="text-link" data-goto="' + item.action + '">' + item.label + ' →</button></div>').join("") : '<div class="empty-state"><strong>All clear</strong>No outstanding setup tasks.</div>') + '</div></section></div>' +
+    '<section class="panel"><div class="panel-head"><div><h3>Release pipeline snapshot</h3><p>Manuscript and editorial evidence — not platform publication</p></div><button class="text-link" data-goto="pipeline">View pipeline →</button></div><div class="panel-body pipeline-list">' + pipelineRows + '</div></section>' +
+    '<div class="muted" style="font-size:9px;margin-top:12px">Platform status is unverified until you record a WebNovel publication. Repository presence, editorial review and canon promotion are separate from external publication.</div>';
+  bindCommon();
+}
+function renderNovels() {
+  const cards = dashboard.novels.map((novel) => {
+    const contract = novelState(novel.folder).contract;
+    const label = contract.status || "Contract not recorded";
+    return '<article class="novel-card"><div class="novel-card-head">' + novelCover(novel) + '<div><h3>' + esc(novel.title) + '</h3><div class="genre">' + esc(novel.genre) + '</div><div class="novel-status">' + pill(novel.status, statusTone(novel.status)) + '</div></div></div><div class="card-progress"><div class="progress-caption"><span>Manuscript inventory</span><strong>' + novel.chapterCount + ' chapters</strong></div><div class="progress-track" style="margin-top:7px"><div class="progress-fill" style="width:' + Math.min(novel.chapterCount / Math.max(1, dashboard.totalChapters) * 100 * 3, 100) + '%"></div></div></div><div style="font-size:9px;color:#7e8a9b;line-height:1.6;margin-bottom:14px">' + esc(manuscriptLabel(novel)) + '</div><div class="card-footer"><span>' + esc(label) + '</span><button class="text-link" data-open-novel="' + esc(novel.folder) + '">Manage →</button></div></article>';
+  }).join("");
+  $("#view-content").innerHTML = heading("PORTFOLIO", "My novels", "Every project discovered from your canonical novel index.", '<button class="button secondary" data-goto="github">Repository settings</button>') + '<div class="grid novel-grid">' + cards + '</div>';
+  bindCommon();
+}
+function renderChapters() {
+  const novels = dashboard.novels;
+  const filtered = allChapters().filter((chapter) => {
+    const matchesNovel = chapterNovelFilter === "all" || chapter.novel.folder === chapterNovelFilter;
+    const query = chapterSearch.toLowerCase();
+    return matchesNovel && (!query || (chapter.novel.title + " " + chapter.number + " " + chapter.title + " " + chapter.path).toLowerCase().includes(query));
+  });
+  const pageSize = 50;
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  chapterPage = Math.min(chapterPage, pages);
+  const pageItems = filtered.slice((chapterPage - 1) * pageSize, chapterPage * pageSize);
+  const rows = pageItems.map((chapter) => {
+    const record = getChapterState(chapter.novel.folder, chapter.number);
+    const publication = record.publicationStatus || "unverified";
+    const approval = record.approval || chapter.evidence.approval;
+    const approvalTone = /approved|promoted/i.test(approval) ? "green" : /not approved|unapproved|paused|awaiting/i.test(approval) ? "amber" : "gray";
+    const platformTone = publication === "published" ? "green" : publication === "not-published" ? "red" : "gray";
+    const platformLabel = publication === "published" ? "Published" : publication === "not-published" ? "Confirmed absent" : publication === "scheduled" ? "Scheduled" : "Unverified";
+    return '<tr><td><strong>Ch. ' + String(chapter.number).padStart(3, "0") + '</strong></td><td><div class="novel-cell"><div><strong>' + esc(chapter.novel.title) + '</strong><small>' + esc(chapter.title) + '</small></div></div></td><td><span title="' + esc(chapter.evidence.note) + '">' + pill(chapter.evidence.gate, chapter.evidence.gate.includes("PASS") || chapter.evidence.gate.includes("approved") ? "green" : "gray") + '</span></td><td>' + pill(approval, approvalTone) + '</td><td>' + pill(platformLabel, platformTone) + '</td><td><button class="button secondary small" data-edit-chapter="' + esc(chapter.novel.folder) + '|' + chapter.number + '">Update record</button></td></tr>';
+  }).join("");
+  $("#view-content").innerHTML = heading("MANUSCRIPT INVENTORY", "Chapter manager", "Chapter files are read from GitHub. Platform status is only changed when you record it.", '<button class="button secondary" data-goto="webnovel">WebNovel tracker →</button>') +
+    '<div class="toolbar"><label class="search-box"><span>⌕</span><input id="chapter-search" placeholder="Search chapter, title or novel…" value="' + esc(chapterSearch) + '"></label><select class="filter-select" id="chapter-novel-filter"><option value="all">All novels</option>' + novels.map((novel) => '<option value="' + esc(novel.folder) + '" ' + (chapterNovelFilter === novel.folder ? "selected" : "") + '>' + esc(novel.title) + '</option>').join("") + '</select><span class="muted" style="font-size:10px;margin-left:auto">' + filtered.length + ' chapters found</span></div>' +
+    '<section class="panel table-panel"><div class="table-meta"><span><strong>' + filtered.length + '</strong> chapter records · showing page ' + chapterPage + ' of ' + pages + '</span><span>Source: my-novels / main</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>CHAPTER</th><th>NOVEL / TITLE</th><th>EDITORIAL EVIDENCE</th><th>AUTHOR APPROVAL</th><th>WEBNOVEL STATUS</th><th>ACTION</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="empty-state">No chapters match your filters.</td></tr>') + '</tbody></table></div><div class="table-meta"><span>GitHub content is never edited by a publishing-status update.</span><div class="table-actions"><button class="button secondary small" id="chapter-prev" ' + (chapterPage <= 1 ? "disabled" : "") + '>Previous</button><button class="button secondary small" id="chapter-next" ' + (chapterPage >= pages ? "disabled" : "") + '>Next</button></div></div></section>';
+  bindCommon();
+  $("#chapter-search").addEventListener("input", (event) => { chapterSearch = event.target.value; chapterPage = 1; renderChapters(); const input = $("#chapter-search"); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+  $("#chapter-novel-filter").addEventListener("change", (event) => { chapterNovelFilter = event.target.value; chapterPage = 1; renderChapters(); });
+  $("#chapter-prev").addEventListener("click", () => { chapterPage--; renderChapters(); });
+  $("#chapter-next").addEventListener("click", () => { chapterPage++; renderChapters(); });
+  document.querySelectorAll("[data-edit-chapter]").forEach((button) => button.addEventListener("click", () => {
+    const [slug, number] = button.dataset.editChapter.split("|");
+    openChapterEditor(slug, Number(number));
+  }));
+}
+function renderPipeline() {
+  const columns = [
+    { key: "preparation", title: "Preparation", description: "Drafting or rebuild work" },
+    { key: "review", title: "Editorial review", description: "Review evidence and blockers" },
+    { key: "approval", title: "Author approval", description: "Explicit author decision" },
+    { key: "publishing", title: "Publishing", description: "Manual platform action" }
+  ];
+  const byColumn = { preparation: [], review: [], approval: [], publishing: [] };
+  dashboard.novels.forEach((novel) => {
+    let column = "preparation";
+    if (/serial release/i.test(novel.status) || novel.folder === "naruto-the-world-madara-could-not-control") column = "publishing";
+    else if (novel.folder === "the-last-winter-of-wyrm") column = "review";
+    else if (novel.folder === "wolf-sovereign") column = "review";
+    byColumn[column].push(novel);
+  });
+  const columnHtml = columns.map((column) => '<section class="pipeline-column"><div class="column-head"><span>' + column.title + '</span><span class="column-count">' + byColumn[column.key].length + '</span></div>' + (byColumn[column.key].length ? byColumn[column.key].map((novel) => '<article class="pipeline-card"><h4>' + esc(novel.title) + '</h4><p>' + esc(manuscriptLabel(novel)) + '</p><div class="pipeline-card-foot"><span>' + novel.chapterCount + ' chapters</span><button class="text-link" data-open-novel="' + esc(novel.folder) + '">Open →</button></div></article>').join("") : '<div class="empty-state">No novels currently recorded.</div>') + '</section>').join("");
+  $("#view-content").innerHTML = heading("WORKFLOW", "Release pipeline", "A portfolio-level view of project position. Stages are deliberately conservative and do not imply publication approval.", '<button class="button secondary" data-goto="chapters">Review chapters</button>') + '<div class="pipeline-board">' + columnHtml + '</div><div class="panel" style="margin-top:15px"><div class="panel-head"><div><h3>Release governance</h3><p>Five separate facts are tracked independently</p></div></div><div class="panel-body"><div class="detail-grid"><div><strong style="font-size:10px">1. Manuscript presence</strong><p class="muted" style="font-size:9px">A chapter file exists in GitHub.</p></div><div><strong style="font-size:10px">2. Editorial gate</strong><p class="muted" style="font-size:9px">A specific version passed a review.</p></div><div><strong style="font-size:10px">3. Author approval</strong><p class="muted" style="font-size:9px">You accepted that exact text.</p></div><div><strong style="font-size:10px">4. Canon promotion</strong><p class="muted" style="font-size:9px">The approved text is the authoritative manuscript.</p></div><div><strong style="font-size:10px">5. External publication</strong><p class="muted" style="font-size:9px">A WebNovel release is verified or manually recorded.</p></div></div></div></div>';
+  bindCommon();
+}
+function renderWebNovel() {
+  const rows = dashboard.novels.map((novel) => {
+    const nstate = novelState(novel.folder);
+    const contract = nstate.contract || {};
+    const count = Object.values(nstate.chapters || {}).filter((record) => record.publicationStatus === "published").length;
+    return '<tr><td><div class="novel-cell">' + novelCover(novel) + '<div><strong>' + esc(novel.title) + '</strong><small>' + esc(novel.folder) + '</small></div></div></td><td>' + (contract.webNovelUrl ? '<a class="text-link" href="' + esc(contract.webNovelUrl) + '" target="_blank" rel="noreferrer">Open listing ↗</a>' : pill("Not linked", "gray")) + '</td><td>' + pill(contract.status || "Not recorded", contract.status === "Contracted" ? "green" : "gray") + '</td><td><strong>' + count + '</strong> <span class="muted">/ ' + novel.chapterCount + '</span></td><td>' + pill(count ? "Partially recorded" : "Unverified", count ? "blue" : "gray") + '</td><td><button class="button secondary small" data-edit-contract="' + esc(novel.folder) + '">Configure</button></td></tr>';
+  }).join("");
+  $("#view-content").innerHTML = heading("EXTERNAL PLATFORM", "WebNovel tracker", "Track listings and manually confirm actual publication. No platform status is inferred from GitHub.", '<button class="button secondary" data-goto="chapters">Update chapter records</button>') +
+    '<div class="stats-grid grid" style="margin-bottom:15px">' + statCard("Novel listings linked", dashboard.novels.filter((n) => novelState(n.folder).contract.webNovelUrl).length, "WebNovel URLs saved", "◎") + statCard("Chapters marked published", allChapters().filter((c) => getChapterState(c.novel.folder, c.number).publicationStatus === "published").length, "Manual confirmations only", "✓") + statCard("Unverified chapter records", allChapters().filter((c) => !getChapterState(c.novel.folder, c.number).publicationStatus || getChapterState(c.novel.folder, c.number).publicationStatus === "unverified").length, "Not evidence of non-publication", "◷") + statCard("Automated publishing", "Off", "WebNovel publishing stays manual", "⏸") + '</div>' +
+    '<section class="panel table-panel"><div class="table-meta"><strong>Novel platform records</strong><span>WebNovel only</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>NOVEL</th><th>WEBNOVEL LISTING</th><th>CONTRACT</th><th>RECORDED PUBLISHED</th><th>RECONCILIATION</th><th>ACTION</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+  bindCommon();
+  document.querySelectorAll("[data-edit-contract]").forEach((button) => button.addEventListener("click", () => openContractEditor(button.dataset.editContract)));
+}
+function renderContracts() {
+  const rows = dashboard.novels.map((novel) => {
+    const contract = novelState(novel.folder).contract || {};
+    const status = contract.status || "Not recorded";
+    return '<tr><td><div class="novel-cell">' + novelCover(novel) + '<div><strong>' + esc(novel.title) + '</strong><small>' + esc(novel.folder) + '</small></div></div></td><td>' + pill(status, status === "Contracted" ? "green" : status === "Failed" || status === "Terminated" || status === "Rejected" ? "red" : "gray") + '</td><td>' + esc(contract.decisionDate || "—") + '</td><td>' + esc(contract.webNovelUrl || "—") + '</td><td><button class="button secondary small" data-edit-contract="' + esc(novel.folder) + '">Edit record</button></td></tr>';
+  }).join("");
+  $("#view-content").innerHTML = heading("COMMERCIAL RECORDS", "Contract management", "Contract status is maintained as a separate record. A manuscript rebuild is not automatically a contract failure.", '<button class="button secondary" data-goto="reboots">View reboot records →</button>') +
+    '<div class="panel table-panel"><div class="table-meta"><strong>Contract register</strong><span>' + dashboard.novels.filter((n) => novelState(n.folder).contract.status).length + ' of ' + dashboard.novels.length + ' configured</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>NOVEL</th><th>CONTRACT STATUS</th><th>DECISION DATE</th><th>WEBNOVEL LISTING</th><th>ACTION</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  bindCommon();
+  document.querySelectorAll("[data-edit-contract]").forEach((button) => button.addEventListener("click", () => openContractEditor(button.dataset.editContract)));
+}
+function renderReboots() {
+  const records = dashboard.novels.flatMap((novel) => (novelState(novel.folder).reboots || []).map((record) => ({ ...record, novel })));
+  $("#view-content").innerHTML = heading("SEPARATE RELAUNCH TRACKS", "Reboot management", "A contract reboot creates a new pipeline while preserving the original listing and publication history.", '<button class="button primary" id="new-reboot">＋ Create reboot</button>') +
+    '<div class="stats-grid grid" style="margin-bottom:15px">' + statCard("Reboot projects", records.length, "Separate records created by you", "↻") + statCard("Awaiting decision", records.filter((r) => r.status === "Awaiting author approval").length, "Author decision required", "◷") + statCard("In progress", records.filter((r) => !["Relaunched", "Cancelled"].includes(r.status)).length, "Active reboot workflows", "⇢") + statCard("Relaunched", records.filter((r) => r.status === "Relaunched").length, "Completed new listings", "✓") + '</div>' +
+    (records.length ? '<div class="panel table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>NOVEL</th><th>REBOOT</th><th>STATUS</th><th>REASON</th><th>CREATED</th></tr></thead><tbody>' + records.map((r) => '<tr><td><strong>' + esc(r.novel.title) + '</strong></td><td>' + esc(r.title || "Reboot") + '</td><td>' + pill(r.status || "Proposed", "amber") + '</td><td>' + esc(r.reason || "—") + '</td><td>' + esc(r.createdAt || "—") + '</td></tr>').join("") + '</tbody></table></div></div>' : '<div class="panel empty-state"><strong>No contract reboot records yet</strong>Rebuilds already present in novel folders are not assumed to be contract reboots. Create a separate record only when a contract-related relaunch is confirmed.</div>') +
+    '<p class="muted" style="font-size:9px;margin-top:12px">Existing story rebuilds (for example, Shadow and Ember) are tracked in manuscript/project status, not automatically classified as contract reboots.</p>';
+  bindCommon();
+  $("#new-reboot").addEventListener("click", openRebootEditor);
+}
+function renderCalendar() {
+  const slots = [];
+  dashboard.novels.forEach((novel) => novel.chapters.forEach((chapter) => {
+    if (chapter.evidence.targetDate) slots.push({ date: chapter.evidence.targetDate, novel, chapter, kind: "Target slot in release register" });
+  }));
+  dashboard.novels.forEach((novel) => Object.entries(novelState(novel.folder).chapters || {}).forEach(([number, record]) => {
+    if (record.scheduledDate) slots.push({ date: record.scheduledDate, novel, chapter: novel.chapters.find((item) => item.number === Number(number)) || { number: Number(number), title: "Chapter " + number }, kind: "Manually scheduled" });
+  }));
+  slots.sort((a, b) => a.date.localeCompare(b.date));
+  const items = slots.map((slot) => {
+    const date = new Date(slot.date + "T12:00:00");
+    return '<div class="calendar-item"><div class="calendar-date"><strong>' + date.getDate() + '</strong><small>' + date.toLocaleString("en", { month: "short" }) + '</small></div><div class="calendar-copy"><strong>' + esc(slot.novel.title) + ' · Chapter ' + slot.chapter.number + '</strong><small>' + esc(slot.chapter.title) + ' · ' + esc(slot.kind) + '</small></div>' + pill("Target / planned", "blue") + '</div>';
+  }).join("");
+  $("#view-content").innerHTML = heading("RELEASE PLANNING", "Publishing calendar", "Only dates explicitly found in the release register or entered by you are displayed.", '<button class="button secondary" data-goto="chapters">Manage chapters</button>') +
+    (items ? '<div class="calendar-list">' + items + '</div>' : '<div class="panel empty-state"><strong>No release dates recorded</strong>Add a scheduled date to a chapter record to see it here.</div>') +
+    '<div class="muted" style="font-size:9px;margin-top:12px">The January 2–3, 2027 entries for Naruto Chapters 78–79 are target slots from GitHub, not confirmed WebNovel scheduling or publication.</div>';
+  bindCommon();
+}
+function renderGithub() {
+  const sources = [
+    { name: "my-novels", role: "Canonical manuscripts, Story Books, chapter files and release register", access: "Connected · public read", href: "https://github.com/" + OWNER + "/my-novels", good: true },
+    { name: WRITING_REPO, role: "Writing prompts and chapter drafting workflow", access: dashboard.promptConnections[0].connected ? "Connected · private read" : "Token required", href: "https://github.com/" + OWNER + "/" + WRITING_REPO, good: dashboard.promptConnections[0].connected },
+    { name: REVIEW_REPO, role: "Editorial review prompts and quality gates", access: dashboard.promptConnections[1].connected ? "Connected · private read" : "Token required", href: "https://github.com/" + OWNER + "/" + REVIEW_REPO, good: dashboard.promptConnections[1].connected },
+    { name: APP_REPO, role: "Dashboard application and encrypted release-state storage", access: currentToken ? "Write access tested on save" : "Token required for write", href: "https://github.com/" + OWNER + "/" + APP_REPO, good: Boolean(currentToken) }
+  ];
+  const sourcesHtml = sources.map((source) => '<div class="source-row"><div class="source-icon">⌘</div><div class="source-copy"><strong>' + esc(source.name) + '</strong><small>' + esc(source.role) + ' · <a href="' + source.href + '" target="_blank" rel="noreferrer">Open repository ↗</a></small></div>' + pill(source.access, source.good ? "green" : "amber") + '</div>').join("");
+  const prHtml = dashboard.openPullRequests.length ? dashboard.openPullRequests.map((pr) => '<div class="activity-row"><div class="activity-icon">⑂</div><div class="activity-copy"><strong>#' + pr.number + ' · ' + esc(pr.title) + (pr.draft ? ' ' + pill("Draft", "gray") : "") + '</strong><p>' + esc(pr.head) + ' → ' + esc(pr.base) + ' · <a class="text-link" href="' + pr.url + '" target="_blank" rel="noreferrer">Open PR ↗</a></p></div></div>').join("") : '<div class="empty-state">No open pull requests found in my-novels.</div>';
+  $("#view-content").innerHTML = heading("REPOSITORY CONNECTIONS", "GitHub sources", "Three source repositories feed the manager. Manuscript files are read from my-novels; this application stores release metadata separately.", '<button class="button primary" data-goto="settings">Connect token</button>') +
+    '<div class="section-grid"><section class="panel"><div class="panel-head"><div><h3>Repository connections</h3><p>Live repository access state</p></div><span class="pill blue">GitHub</span></div><div class="panel-body source-list">' + sourcesHtml + '</div></section><section class="panel"><div class="panel-head"><div><h3>Source snapshot</h3><p>Latest dashboard synchronization</p></div></div><div class="panel-body"><div class="detail-card" style="padding:0;border:0"><strong style="font-size:10px">Default branch</strong><p>main</p><strong style="font-size:10px">Tree SHA</strong><p style="overflow-wrap:anywhere">' + esc(dashboard.source.commit) + '</p><strong style="font-size:10px">Branches discovered</strong><p>' + dashboard.branches.length + '</p><strong style="font-size:10px">Open pull requests</strong><p>' + dashboard.openPullRequests.length + '</p><strong style="font-size:10px">Last sync</strong><p>' + new Date(dashboard.syncedAt).toLocaleString() + '</p></div></div></section></div>' +
+    '<section class="panel"><div class="panel-head"><div><h3>Open pull requests in my-novels</h3><p>Current PR activity from GitHub</p></div><a class="text-link" href="https://github.com/' + OWNER + '/my-novels/pulls" target="_blank" rel="noreferrer">GitHub PRs ↗</a></div><div class="panel-body">' + prHtml + '</div></section>';
+  bindCommon();
+}
+function renderActivity() {
+  const activities = releaseState.activity || [];
+  const content = activities.length ? activities.slice().reverse().map((item) => '<div class="activity-row"><div class="activity-icon">◷</div><div class="activity-copy"><strong>' + esc(item.action) + '</strong><p>' + esc(item.detail || "") + '</p><time>' + new Date(item.at).toLocaleString() + '</time></div></div>').join("") : '<div class="empty-state"><strong>No dashboard activity yet</strong>Your chapter, contract and reboot record changes will appear here.</div>';
+  $("#view-content").innerHTML = heading("AUDIT TRAIL", "Activity log", "A record of dashboard-side decisions. GitHub commit history remains available in the source repository.", '<button class="button secondary" data-goto="github">View GitHub activity</button>') + '<section class="panel"><div class="panel-head"><div><h3>Recent activity</h3><p>' + activities.length + ' recorded dashboard events</p></div></div><div class="panel-body activity-list">' + content + '</div></section>';
+  bindCommon();
+}
+function renderSettings() {
+  const ready = dashboard.promptConnections.every((repo) => repo.connected);
+  $("#view-content").innerHTML = heading("CONFIGURATION", "Settings", "Connect private repositories and configure how release records are saved.", '<button class="button secondary" id="settings-sync">Refresh connections</button>') +
+    '<div class="detail-grid"><section class="detail-card"><h3>Private GitHub repositories</h3><p>Use a fine-grained personal access token for your GitHub account. The token stays in this browser tab's session storage and is sent only to this application's server functions when needed.</p><div class="field"><label class="field-label" for="github-token">Fine-grained GitHub token</label><input id="github-token" type="password" autocomplete="off" placeholder="' + (currentToken ? "Token saved in this tab" : "github_pat_…") + '"></div><div style="display:flex;gap:8px"><button class="button primary" id="connect-token">Connect repositories</button><button class="button secondary" id="clear-token">Disconnect</button></div><p id="token-result" style="margin-top:10px">' + (ready ? '<span class="pill green">Both prompt repositories connected</span>' : '<span class="pill amber">Private repositories need a token</span>') + '</p></section>' +
+    '<section class="detail-card"><h3>Token permissions</h3><p>Create a fine-grained token at GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.</p><strong style="font-size:10px">Repository access</strong><p>Select these four repositories: <b>novel-prompt-book</b>, <b>novel-review-prompt-book</b>, <b>my-novels</b> and <b>novel-release-manager</b>.</p><strong style="font-size:10px">Permissions</strong><p><b>Contents: Read-only</b> for the writing, review and novels repositories. <b>Contents: Read and write</b> for novel-release-manager. Metadata read access is required.</p><p>Do not grant administration, workflow or organization permissions.</p></section>' +
+    '<section class="detail-card"><h3>Release record storage</h3><p>Release states are encrypted with AES-256-GCM before being committed to this dashboard repository. The encryption key lives in Vercel environment variables.</p><p><span class="pill ' + (currentToken ? "green" : "amber") + '">' + (currentToken ? "GitHub write token present" : "Connect token to enable cloud sync") + '</span></p><p>Without a token, edits are kept in this browser only. Connect the token to sync encrypted state across devices.</p></section>' +
+    '<section class="detail-card"><h3>Publishing safeguards</h3><p><span class="pill green">Manual publishing</span></p><p>WebNovel publication is never automated. Manuscript presence, editorial review, author approval, canon promotion and external publication remain separate states.</p><p>Story rebuilds are not automatically classified as contract reboots. Reboot records are created separately by the author.</p></section></div>';
+  bindCommon();
+  $("#connect-token").addEventListener("click", async () => {
+    const value = $("#github-token").value.trim();
+    if (!value && !currentToken) return toast("Enter a fine-grained GitHub token first.");
+    if (value) { currentToken = value; sessionStorage.setItem("nrm_github_token", value); }
+    $("#token-result").textContent = "Testing repository access…";
+    try {
+      const result = await request("/api/dashboard");
+      dashboard = result;
+      const missing = result.promptConnections.filter((repo) => !repo.connected);
+      $("#token-result").innerHTML = missing.length ? '<span class="pill amber">Some repositories still inaccessible</span><p class="muted" style="font-size:9px">' + missing.map((item) => esc(item.name + ": " + item.reason)).join("<br>") + '</p>' : '<span class="pill green">Both prompt repositories connected</span>';
+      renderSettings();
+      toast("GitHub source connection updated.");
+    } catch (error) {
+      $("#token-result").textContent = error.message;
+      toast(error.message);
+    }
+  });
+  $("#clear-token").addEventListener("click", () => {
+    sessionStorage.removeItem("nrm_github_token");
+    currentToken = "";
+    loadDashboard(true).then(() => navigate("settings"));
+    toast("GitHub token removed from this browser session.");
+  });
+  $("#settings-sync").addEventListener("click", () => loadDashboard(true));
+}
+function bindCommon() {
+  document.querySelectorAll("[data-goto]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.goto)));
+  document.querySelectorAll("[data-open-novel]").forEach((button) => button.addEventListener("click", () => {
+    const novel = dashboard.novels.find((item) => item.folder === button.dataset.openNovel);
+    if (novel) openContractEditor(novel.folder);
+  }));
+}
+function addActivity(action, detail) {
+  releaseState.activity = (releaseState.activity || []);
+  releaseState.activity.push({ action, detail, at: new Date().toISOString() });
+  if (releaseState.activity.length > 300) releaseState.activity = releaseState.activity.slice(-300);
+}
+async function saveState() {
+  if (saveInProgress) return;
+  saveInProgress = true;
+  releaseState.updatedAt = new Date().toISOString();
+  localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+  try {
+    if (!currentToken) throw new Error("No GitHub token connected. Saved locally in this browser.");
+    await request("/api/state", { method: "PUT", body: JSON.stringify({ state: releaseState }) });
+    toast("Release record saved securely to GitHub.");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    saveInProgress = false;
+  }
+}
+function openModal(title, eyebrow, content, onSave) {
+  $("#modal-title").textContent = title;
+  $("#modal-eyebrow").textContent = eyebrow;
+  $("#modal-content").innerHTML = content;
+  modalAction = onSave;
+  $("#modal-backdrop").classList.remove("hidden");
+}
+function closeModal() {
+  $("#modal-backdrop").classList.add("hidden");
+  modalAction = null;
+}
+$("#modal-close").addEventListener("click", closeModal);
+$("#modal-cancel").addEventListener("click", closeModal);
+$("#modal-backdrop").addEventListener("click", (event) => { if (event.target.id === "modal-backdrop") closeModal(); });
+$("#modal-save").addEventListener("click", async () => {
+  if (!modalAction) return closeModal();
+  const success = await modalAction();
+  if (success !== false) closeModal();
+});
+
+function openChapterEditor(slug, number) {
+  const novel = dashboard.novels.find((item) => item.folder === slug);
+  const chapter = novel.chapters.find((item) => item.number === number);
+  const record = getChapterState(slug, number);
+  const approval = record.approval || (chapter.evidence.approval === "Approved" ? "approved" : chapter.evidence.approval === "Awaiting author approval" ? "awaiting" : "unreviewed");
+  const status = record.publicationStatus || "unverified";
+  activeChapter = { slug, number };
+  openModal("Chapter " + number + " · " + novel.title, "CHAPTER RELEASE RECORD", '<div class="field-grid"><div class="field"><label class="field-label">Author approval</label><select id="edit-approval"><option value="unreviewed">Not recorded</option><option value="approved" ' + (approval === "approved" ? "selected" : "") + '>Approved by author</option><option value="revision">Revision required</option><option value="rejected">Not approved</option></select></div><div class="field"><label class="field-label">WebNovel publication status</label><select id="edit-publication"><option value="unverified" ' + (status === "unverified" ? "selected" : "") + '>Unverified / not recorded</option><option value="not-published" ' + (status === "not-published" ? "selected" : "") + '>Manually confirmed not published</option><option value="scheduled" ' + (status === "scheduled" ? "selected" : "") + '>Scheduled</option><option value="published" ' + (status === "published" ? "selected" : "") + '>Published (manually confirmed)</option><option value="failed" ' + (status === "failed" ? "selected" : "") + '>Publication failed</option><option value="removed" ' + (status === "removed" ? "selected" : "") + '>Removed from platform</option></select></div><div class="field"><label class="field-label">Publication date</label><input id="edit-published-at" type="date" value="' + esc(record.publishedAt || record.scheduledDate || chapter.evidence.targetDate || "") + '"></div><div class="field"><label class="field-label">Published chapter URL</label><input id="edit-published-url" type="url" placeholder="https://www.webnovel.com/…" value="' + esc(record.publishedUrl || "") + '"></div><div class="field full-span"><label class="field-label">Notes</label><textarea id="edit-chapter-notes" placeholder="Record the confirmation source, version, or release note…">' + esc(record.notes || chapter.evidence.note || "") + '</textarea><small>Publication status changes are dashboard records only. They do not publish or modify the chapter on WebNovel or GitHub.</small></div></div>', async () => {
+    const updated = {
+      ...record,
+      approval: $("#edit-approval").value,
+      publicationStatus: $("#edit-publication").value,
+      publishedAt: $("#edit-published-at").value,
+      publishedUrl: $("#edit-published-url").value.trim(),
+      notes: $("#edit-chapter-notes").value.trim(),
+      updatedAt: new Date().toISOString()
+    };
+    if (updated.publicationStatus === "published" && !updated.publishedUrl && !updated.publishedAt) {
+      toast("Add a publication date or WebNovel chapter URL to confirm this release.");
+      return false;
+    }
+    novelState(slug).chapters[number] = updated;
+    addActivity("Updated Chapter " + number + " record", novel.title + " · " + updated.publicationStatus + " · approval: " + updated.approval);
+    await saveState();
+    renderView();
+    return true;
+  });
+}
+function openContractEditor(slug) {
+  const novel = dashboard.novels.find((item) => item.folder === slug);
+  const contract = novelState(slug).contract || {};
+  const statuses = ["Not recorded", "Not applied", "Applied", "Under review", "Contract offered", "Contracted", "Rejected", "Failed", "Terminated", "On hold"];
+  openModal("Platform & contract · " + novel.title, "NOVEL RECORD", '<div class="field-grid"><div class="field"><label class="field-label">Contract status</label><select id="contract-status">' + statuses.map((status) => '<option ' + ((contract.status || "Not recorded") === status ? "selected" : "") + '>' + status + '</option>').join("") + '</select></div><div class="field"><label class="field-label">Decision date</label><input id="contract-date" type="date" value="' + esc(contract.decisionDate || "") + '"></div><div class="field full-span"><label class="field-label">WebNovel listing URL</label><input id="contract-url" type="url" placeholder="https://www.webnovel.com/…" value="' + esc(contract.webNovelUrl || "") + '"></div><div class="field"><label class="field-label">WebNovel novel ID</label><input id="contract-id" value="' + esc(contract.webNovelId || "") + '" placeholder="Optional"></div><div class="field"><label class="field-label">Contract end date</label><input id="contract-end" type="date" value="' + esc(contract.endDate || "") + '"></div><div class="field full-span"><label class="field-label">Contract notes</label><textarea id="contract-notes" placeholder="Decision reason, correspondence reference, or other notes…">' + esc(contract.notes || "") + '</textarea></div></div>', async () => {
+    novelState(slug).contract = {
+      status: $("#contract-status").value,
+      decisionDate: $("#contract-date").value,
+      webNovelUrl: $("#contract-url").value.trim(),
+      webNovelId: $("#contract-id").value.trim(),
+      endDate: $("#contract-end").value,
+      notes: $("#contract-notes").value.trim(),
+      updatedAt: new Date().toISOString()
+    };
+    addActivity("Updated contract and listing record", novel.title + " · " + $("#contract-status").value);
+    await saveState();
+    renderView();
+    return true;
+  });
+}
+function openRebootEditor() {
+  const options = dashboard.novels.map((novel) => '<option value="' + esc(novel.folder) + '">' + esc(novel.title) + '</option>').join("");
+  const stages = ["Reboot proposed", "Awaiting author approval", "Reboot approved", "Manuscript revision", "Editorial review", "Release preparation", "Relaunch ready", "Relaunched", "Cancelled"];
+  openModal("Create separate reboot pipeline", "CONTRACT REBOOT", '<div class="field-grid"><div class="field full-span"><label class="field-label">Original novel</label><select id="reboot-novel">' + options + '</select></div><div class="field"><label class="field-label">Reboot title / label</label><input id="reboot-title" placeholder="e.g. WebNovel relaunch 2027"></div><div class="field"><label class="field-label">Reboot status</label><select id="reboot-status">' + stages.map((stage) => '<option>' + stage + '</option>').join("") + '</select></div><div class="field full-span"><label class="field-label">Reason for reboot</label><textarea id="reboot-reason" placeholder="Record the confirmed contract or platform reason…"></textarea></div><div class="field full-span"><label class="field-label">Previous listing URL</label><input id="reboot-old-url" type="url" placeholder="Original WebNovel listing"></div><div class="field full-span"><label class="field-label">New listing URL (when available)</label><input id="reboot-new-url" type="url" placeholder="New WebNovel listing"></div></div><p class="muted" style="font-size:9px">This creates a new dashboard pipeline. It does not alter the original novel, manuscripts, or platform listing.</p>', async () => {
+    const slug = $("#reboot-novel").value;
+    const novel = dashboard.novels.find((item) => item.folder === slug);
+    const reason = $("#reboot-reason").value.trim();
+    if (!reason) { toast("Enter the reboot reason before creating the record."); return false; }
+    const record = {
+      id: "reboot-" + Date.now(),
+      title: $("#reboot-title").value.trim() || "New reboot",
+      status: $("#reboot-status").value,
+      reason,
+      previousListingUrl: $("#reboot-old-url").value.trim(),
+      newListingUrl: $("#reboot-new-url").value.trim(),
+      createdAt: new Date().toISOString().slice(0, 10),
+      createdAtTimestamp: new Date().toISOString()
+    };
+    novelState(slug).reboots = [...(novelState(slug).reboots || []), record];
+    addActivity("Created separate reboot pipeline", novel.title + " · " + record.title);
+    await saveState();
+    renderView();
+    return true;
+  });
+}
+
+init();
