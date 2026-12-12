@@ -252,6 +252,119 @@ function renderChapters() {
     if (chapter) openChapterReader({ ...chapter, novel });
   }));
 }
+function renderInlineMarkdown(value) {
+  let html = esc(value);
+  const codeSpans = [];
+  html = html.replace(/\x60([^\x60]+)\x60/g, (_, code) => {
+    const marker = "\u0000CODE" + codeSpans.length + "\u0000";
+    codeSpans.push("<code>" + code + "</code>");
+    return marker;
+  });
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/~~(.+?)~~/g, "<del>$1</del>");
+  html = html.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+  html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, index) => codeSpans[Number(index)] || "");
+  return html;
+}
+
+function renderMarkdown(markdown) {
+  const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
+  const output = [];
+  let paragraph = [];
+  let listType = "";
+  let quoteLines = [];
+  let codeLines = [];
+  let inCode = false;
+  const fence = String.fromCharCode(96).repeat(3);
+  const flushParagraph = () => {
+    if (paragraph.length) output.push("<p>" + paragraph.map(renderInlineMarkdown).join(" ") + "</p>");
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (listType) output.push("</" + listType + ">");
+    listType = "";
+  };
+  const flushQuote = () => {
+    if (quoteLines.length) output.push("<blockquote>" + quoteLines.map((line) => "<p>" + renderInlineMarkdown(line) + "</p>").join("") + "</blockquote>");
+    quoteLines = [];
+  };
+  const flushBlocks = () => { flushParagraph(); flushList(); flushQuote(); };
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.trim().startsWith(fence)) {
+      flushBlocks();
+      if (inCode) {
+        output.push("<pre><code>" + codeLines.map(esc).join("\n") + "</code></pre>");
+        codeLines = [];
+        inCode = false;
+      } else inCode = true;
+      continue;
+    }
+    if (inCode) { codeLines.push(line); continue; }
+    if (!line.trim()) { flushBlocks(); continue; }
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      flushBlocks();
+      const level = headingMatch[1].length;
+      output.push("<h" + level + ">" + renderInlineMarkdown(headingMatch[2]) + "</h" + level + ">");
+      continue;
+    }
+    if (/^\s*(---+|\*\s*\*\s*\*|___+)\s*$/.test(line)) { flushBlocks(); output.push("<hr>"); continue; }
+    if (/^\s*>\s?/.test(line)) {
+      flushParagraph();
+      flushList();
+      quoteLines.push(line.replace(/^\s*>\s?/, ""));
+      continue;
+    }
+    flushQuote();
+    const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (unordered || ordered) {
+      flushParagraph();
+      const nextType = unordered ? "ul" : "ol";
+      if (listType !== nextType) { flushList(); listType = nextType; output.push("<" + listType + ">"); }
+      output.push("<li>" + renderInlineMarkdown((unordered || ordered)[1]) + "</li>");
+      continue;
+    }
+    flushList();
+    paragraph.push(line.trim());
+  }
+  flushBlocks();
+  if (inCode) output.push("<pre><code>" + codeLines.map(esc).join("\n") + "</code></pre>");
+  return output.join("\n");
+}
+
+async function openChapterReader(chapter) {
+  readerChapter = chapter;
+  const modal = document.querySelector("#modal-backdrop .modal");
+  modal.classList.add("reader-modal");
+  $("#modal-foot").style.display = "none";
+  $("#modal-title").textContent = "Chapter " + chapter.number + " · " + chapter.title;
+  $("#modal-eyebrow").textContent = chapter.novel.title.toUpperCase() + " · MANUSCRIPT READER";
+  $("#modal-content").innerHTML = '<div class="reader-loading"><div class="spinner"></div><span>Fetching the canonical chapter from GitHub…</span></div>';
+  $("#modal-backdrop").classList.remove("hidden");
+  try {
+    const data = await request("/api/chapter?path=" + encodeURIComponent(chapter.path) + "&ref=main");
+    if (!readerChapter || readerChapter.path !== chapter.path) return;
+    const words = data.content.trim() ? data.content.trim().split(/\s+/).length : 0;
+    const chapters = chapter.novel.chapters.slice().sort((a, b) => a.number - b.number);
+    const index = chapters.findIndex((item) => item.path === chapter.path);
+    const previous = index > 0 ? chapters[index - 1] : null;
+    const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : null;
+    $("#modal-title").textContent = "Chapter " + String(chapter.number).padStart(3, "0") + " · " + chapter.title;
+    $("#modal-content").innerHTML =
+      '<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">GITHUB · MAIN</span><span>' + words.toLocaleString() + ' words</span><span>' + Math.max(1, Math.ceil(words / 220)) + ' min read</span></div><a class="text-link" href="' + esc(data.url) + '" target="_blank" rel="noopener noreferrer">Open source ↗</a></div>' +
+      '<article class="reader-body">' + renderMarkdown(data.content) + '</article>' +
+      '<div class="reader-navigation"><button class="button secondary small" id="reader-previous" ' + (previous ? "" : "disabled") + '>← Previous chapter</button><span>' + String(index + 1) + ' of ' + chapters.length + '</span><button class="button secondary small" id="reader-next" ' + (next ? "" : "disabled") + '>Next chapter →</button></div>';
+    $("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, novel: chapter.novel }); });
+    $("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, novel: chapter.novel }); });
+  } catch (error) {
+    $("#modal-content").innerHTML = '<div class="reader-error"><strong>Could not load this chapter</strong><p>' + esc(error.message) + '</p><a href="' + esc(chapter.url) + '" target="_blank" rel="noopener noreferrer">Open the chapter on GitHub ↗</a></div>';
+  }
+}
+
 function renderPipeline() {
   const columns = [
     { key: "preparation", title: "Preparation", description: "Drafting or rebuild work" },
