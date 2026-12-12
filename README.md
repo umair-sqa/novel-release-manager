@@ -1,0 +1,29 @@
+# Novel Release Manager
+
+A private-use publishing operations dashboard for the WebNovel portfolio.
+
+## Architecture
+
+- GitHub `umair-sqa/my-novels` is the manuscript source of truth.
+- `umair-sqa/novel-prompt-book` and `umair-sqa/novel-review-prompt-book` supply the writing and editorial workflow references.
+- This repository hosts the dashboard and an encrypted release-state record.
+- WebNovel publication is manual. The dashboard records and reconciles publication confirmations; it does not publish chapters.
+
+## Deploy
+
+The project is a static HTML application with Vercel Node.js functions under `/api`.
+
+Required Vercel environment variables:
+- `APP_ACCESS_PASSWORD`: password used to enter the dashboard.
+- `SESSION_SECRET`: long random secret used to sign the HttpOnly session cookie.
+- `STATE_ENCRYPTION_KEY`: base64-encoded 32-byte AES-256 key used to encrypt release metadata before it is stored in this public repository.
+
+The app uses a fine-grained GitHub personal access token supplied in the browser session (never stored by the server) to read the two private prompt repositories and write encrypted release metadata to this repository.
+
+Recommended token repository access:
+- `novel-prompt-book`: Contents read-only.
+- `novel-review-prompt-book`: Contents read-only.
+- `my-novels`: Contents read-only (public; optional).
+- `novel-release-manager`: Contents read and write.
+
+The dashboard deliberately distinguishes manuscript presence, editorial gate, author approval, canon promotion, and external publication. A missing WebNovel confirmation is displayed as **Unverified**, not as unpublished.
