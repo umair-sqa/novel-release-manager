@@ -8,6 +8,7 @@ A private-use publishing operations dashboard for the WebNovel portfolio.
 - `umair-sqa/novel-prompt-book` and `umair-sqa/novel-review-prompt-book` supply the writing and editorial workflow references.
 - This repository hosts the dashboard and an encrypted release-state record.
 - WebNovel publication is manual. The dashboard records and reconciles publication confirmations; it does not publish chapters.
+- The Chapter Manager includes a formatted, read-only chapter reader that loads chapter Markdown from the canonical `main` branch and supports previous/next navigation.
 
 ## Deploy
 
