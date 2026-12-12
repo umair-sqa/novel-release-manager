@@ -245,6 +245,12 @@ function renderChapters() {
     const [slug, number] = button.dataset.editChapter.split("|");
     openChapterEditor(slug, Number(number));
   }));
+  document.querySelectorAll("[data-read-chapter]").forEach((button) => button.addEventListener("click", () => {
+    const [slug, number] = button.dataset.readChapter.split("|");
+    const novel = dashboard.novels.find((item) => item.folder === slug);
+    const chapter = novel && novel.chapters.find((item) => item.number === Number(number));
+    if (chapter) openChapterReader({ ...chapter, novel });
+  }));
 }
 function renderPipeline() {
   const columns = [
