@@ -362,6 +362,7 @@ async function openChapterReader(chapter) {
     $("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, novel: chapter.novel }); });
     $("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, novel: chapter.novel }); });
   } catch (error) {
+    if (!readerChapter || readerChapter.path !== chapter.path) return;
     $("#modal-content").innerHTML = '<div class="reader-error"><strong>Could not load this chapter</strong><p>' + esc(error.message) + '</p><a href="' + esc(chapter.url) + '" target="_blank" rel="noopener noreferrer">Open the chapter on GitHub ↗</a></div>';
   }
 }
