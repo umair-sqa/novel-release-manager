@@ -530,10 +530,10 @@ function renderNovelDetail(){
 }
 function renderNovelChapters(novel){
  const rows=novel.chapters.slice().sort((a,b)=>a.number-b.number).map(ch=>{
- const record=getChapterState(novel.folder,ch.number),approved=isChapterApproved(novel,ch),scheduled=record.scheduled===true,released=record.publicationStatus==="published";
+ const record=getChapterState(novel.folder,ch.number),approved=isChapterApproved(novel,ch),scheduled=record.scheduled===true||(record.scheduled!==false&&record.publicationStatus==="scheduled"),released=record.publicationStatus==="published";
  return '<article class="toc-row"><button class="toc-chapter-open" data-read-chapter="'+ch.number+'"><span class="toc-number">CHAPTER '+String(ch.number).padStart(3,"0")+'</span><strong>'+esc(ch.title)+'</strong><small>Read chapter →</small></button><div class="toc-statuses"><button class="status-toggle '+(approved?"is-on approved":"")+'" data-chapter-approval data-number="'+ch.number+'" aria-pressed="'+approved+'"><span class="status-indicator">'+(approved?"✓":"")+'</span>Approved</button><button class="status-toggle '+(scheduled?"is-on scheduled":"")+'" data-chapter-scheduled data-number="'+ch.number+'" aria-pressed="'+scheduled+'"><span class="status-indicator">'+(scheduled?"✓":"")+'</span>Scheduled</button><button class="status-toggle '+(released?"is-on released":"")+'" data-chapter-release data-number="'+ch.number+'" aria-pressed="'+released+'"><span class="status-indicator">'+(released?"✓":"")+'</span>Released</button></div></article>';
  }).join("");
- const approvedCount=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length,scheduledCount=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).scheduled===true).length,releasedCount=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
+ const approvedCount=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length,scheduledCount=novel.chapters.filter(ch=>{const r=getChapterState(novel.folder,ch.number);return r.scheduled===true||(r.scheduled!==false&&r.publicationStatus==="scheduled");}).length,releasedCount=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
  return '<section class="panel toc-panel"><div class="toc-summary"><div><h3>Table of Contents</h3><p>'+novel.chapterCount+' chapters · select a title to read</p></div><div class="toc-counts"><span>'+novel.chapterCount+' total</span><span>'+approvedCount+' approved</span><span>'+scheduledCount+' scheduled</span><span>'+releasedCount+' released</span></div></div><div class="toc-list">'+(rows||'<div class="empty-state">No chapter files found.</div>')+'</div><div class="toc-footnote">Approval, scheduling and release are independent flags. Existing records are retained; unchecked means no flag is recorded.</div></section>';
 }
 function renderResourceList(novel,category){
@@ -551,7 +551,7 @@ async function openNovelDocument(path){
 function toggleChapterFlag(novel,number,flag){
  const old=getChapterState(novel.folder,number),updated={...old};
  if(flag==="approval")updated.approval=updated.approval==="approved"?"unreviewed":"approved";
- else if(flag==="scheduled")updated.scheduled=updated.scheduled!==true;
+ else if(flag==="scheduled")updated.scheduled=!(updated.scheduled===true||(updated.scheduled!==false&&updated.publicationStatus==="scheduled"));
  else updated.publicationStatus=updated.publicationStatus==="published"?"unverified":"published";
  updated.updatedAt=new Date().toISOString();novelState(novel.folder).chapters[number]=updated;
  const statusValue=flag==="approval"?updated.approval:flag==="scheduled"?(updated.scheduled?"scheduled":"not scheduled"):updated.publicationStatus;
