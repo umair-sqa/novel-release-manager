@@ -6,7 +6,10 @@ const APP_REPO = "novel-release-manager";
 const DEFAULT_STATE = { version: 1, novels: {}, activity: [] };
 let dashboard = null;
 let releaseState = structuredClone(DEFAULT_STATE);
-let currentView = "overview";
+let currentView = "novels";
+let selectedNovelSlug = "";
+let selectedNovelTab = "about";
+let novelSearch = "";
 let chapterPage = 1;
 let chapterSearch = "";
 let chapterNovelFilter = "all";
@@ -136,23 +139,27 @@ function navigate(view) {
   currentView = view;
   chapterPage = 1;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
-  const labels = { overview: "Overview", novels: "My novels", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
+  const labels = { overview: "My novels", novels: "My novels", "novel-detail": "Novel workspace", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
   $("#page-title").textContent = labels[view] || "Overview";
   renderView();
 }
 function renderView() {
   if (!dashboard) return;
-  const views = { overview: renderOverview, novels: renderNovels, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
+  const views = { overview: renderNovels, novels: renderNovels, "novel-detail": renderNovelDetail, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
   (views[currentView] || renderOverview)();
 }
 function heading(kicker, title, description, actions) {
   return '<div class="page-heading"><div><div class="heading-kicker">' + esc(kicker) + '</div><h1>' + esc(title) + '</h1><p>' + esc(description) + '</p></div><div class="heading-actions">' + (actions || "") + '</div></div>';
 }
 function pill(text, tone = "gray") { return '<span class="pill ' + tone + '">' + esc(text) + '</span>'; }
-function novelCover(novel) {
-  const initials = novel.title.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-  return '<div class="novel-cover">' + esc(initials) + '</div>';
+function novelCover(novel, large = false) {
+  if (novel.coverUrl) return '<div class="novel-cover ' + (large ? "large" : "") + '"><img src="' + esc(novel.coverUrl) + '" alt="' + esc(novel.title) + ' cover" loading="lazy"></div>';
+  const palettes = ["cover-indigo","cover-forest","cover-ember","cover-night","cover-royal","cover-slate"];
+  const index = Array.from(novel.folder || novel.title).reduce((sum,char)=>sum+char.charCodeAt(0),0)%palettes.length;
+  const initials = novel.title.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join("").toUpperCase();
+  return '<div class="novel-cover ' + (large ? "large" : "") + " " + palettes[index] + '"><span class="cover-ornament">✦</span><strong>' + esc(novel.title) + '</strong><small>' + esc(initials) + '</small></div>';
 }
+
 function manuscriptLabel(novel) {
   if (novel.folder === "naruto-the-world-madara-could-not-control") return "Serial release · Ch. 78–79 queued";
   if (novel.folder === "the-last-winter-of-wyrm") return "Revision · Not publication-ready";
@@ -206,14 +213,17 @@ function renderOverview() {
   bindCommon();
 }
 function renderNovels() {
-  const cards = dashboard.novels.map((novel) => {
-    const contract = novelState(novel.folder).contract;
-    const label = contract.status || "Contract not recorded";
-    return '<article class="novel-card"><div class="novel-card-head">' + novelCover(novel) + '<div><h3>' + esc(novel.title) + '</h3><div class="genre">' + esc(novel.genre) + '</div><div class="novel-status">' + pill(novel.status, statusTone(novel.status)) + '</div></div></div><div class="card-progress"><div class="progress-caption"><span>Manuscript inventory</span><strong>' + novel.chapterCount + ' chapters</strong></div><div class="progress-track" style="margin-top:7px"><div class="progress-fill" style="width:' + Math.min(novel.chapterCount / Math.max(1, dashboard.totalChapters) * 100 * 3, 100) + '%"></div></div></div><div style="font-size:9px;color:#7e8a9b;line-height:1.6;margin-bottom:14px">' + esc(manuscriptLabel(novel)) + '</div><div class="card-footer"><span>' + esc(label) + '</span><button class="text-link" data-open-novel="' + esc(novel.folder) + '">Manage →</button></div></article>';
+  const filtered = dashboard.novels.filter(novel => !novelSearch || (novel.title+" "+novel.genre).toLowerCase().includes(novelSearch.toLowerCase()));
+  const cards = filtered.map(novel => {
+    const approved=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length;
+    const released=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
+    return '<button class="library-card" type="button" data-open-novel="'+esc(novel.folder)+'"><div class="library-cover-wrap">'+novelCover(novel,true)+'</div><div class="library-card-copy"><h3>'+esc(novel.title)+'</h3><p>'+esc(novel.genre)+'</p><div class="library-card-meta"><span>'+novel.chapterCount+' chapters</span><span>'+approved+' approved</span><span>'+released+' released</span></div><div class="library-card-status">'+pill(novel.status,statusTone(novel.status))+'</div></div></button>';
   }).join("");
-  $("#view-content").innerHTML = heading("PORTFOLIO", "My novels", "Every project discovered from your canonical novel index.", '<button class="button secondary" data-goto="github">Repository settings</button>') + '<div class="grid novel-grid">' + cards + '</div>';
+  $("#view-content").innerHTML=heading("YOUR LIBRARY","My novels","Choose a book to open its chapters, story bible, characters, worldbuilding and release records.",'<button class="button secondary" data-goto="settings">Repository settings</button>')+'<div class="library-toolbar"><label class="search-box"><span>⌕</span><input id="novel-search" placeholder="Search your library…" value="'+esc(novelSearch)+'"></label><span class="muted">'+filtered.length+' novels</span></div>'+(cards?'<div class="library-grid">'+cards+'</div>':'<div class="panel empty-state"><strong>No novels found</strong>Try another title or genre.</div>');
   bindCommon();
+  $("#novel-search").addEventListener("input",event=>{novelSearch=event.target.value;renderNovels();const input=$("#novel-search");input.focus();input.setSelectionRange(input.value.length,input.value.length);});
 }
+
 function renderChapters() {
   const novels = dashboard.novels;
   const filtered = allChapters().filter((chapter) => {
@@ -491,31 +501,70 @@ function renderSettings() {
   $("#settings-sync").addEventListener("click", () => loadDashboard(true));
 }
 function bindCommon() {
-  document.querySelectorAll("[data-goto]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.goto)));
-  document.querySelectorAll("[data-open-novel]").forEach((button) => button.addEventListener("click", () => {
-    const novel = dashboard.novels.find((item) => item.folder === button.dataset.openNovel);
-    if (novel) openContractEditor(novel.folder);
-  }));
+  document.querySelectorAll("[data-goto]").forEach(button=>button.addEventListener("click",()=>navigate(button.dataset.goto)));
+  document.querySelectorAll("[data-open-novel]").forEach(button=>button.addEventListener("click",()=>openNovel(button.dataset.openNovel)));
 }
+function openNovel(slug,tab="about"){selectedNovelSlug=slug;selectedNovelTab=tab;navigate("novel-detail");}
+function isChapterApproved(novel,chapter){const r=getChapterState(novel.folder,chapter.number);return r.approval?r.approval==="approved":chapter.evidence.approval==="Approved";}
+function renderNovelDetail(){
+ const novel=dashboard.novels.find(n=>n.folder===selectedNovelSlug);if(!novel){navigate("novels");return;}
+ const tabs=[["about","About"],["chapters","Table of Contents"],["storybook","Story Book"],["characters","Characters"],["worldbuilding","Worldbuilding"],["outlines","Outlines"],["publishing","Publishing"]];
+ const tabbar=tabs.map(([k,v])=>'<button class="novel-tab '+(selectedNovelTab===k?"active":"")+'" data-novel-tab="'+k+'">'+v+'</button>').join("");
+ const approved=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length,released=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
+ let body="";
+ if(selectedNovelTab==="about"){
+ body='<div class="novel-about-grid"><section class="panel novel-about-main"><div class="novel-about-cover">'+novelCover(novel,true)+'</div><div><div class="heading-kicker">NOVEL OVERVIEW</div><h2>'+esc(novel.title)+'</h2><p class="novel-genre">'+esc(novel.genre)+'</p><p class="about-description">'+esc(novel.description||"No synopsis is recorded in the novel index. Open the novel brief below for the source description.")+'</p><div class="about-chips">'+pill(novel.status,statusTone(novel.status))+' '+pill(novel.chapterCount+" chapters","blue")+'</div></div></section><section class="panel"><div class="panel-head"><div><h3>Production snapshot</h3><p>Manuscript and release records</p></div></div><div class="panel-body"><div class="novel-metrics"><div><strong>'+novel.chapterCount+'</strong><small>Chapters</small></div><div><strong>'+approved+'</strong><small>Approved</small></div><div><strong>'+released+'</strong><small>Released</small></div></div><p class="muted small-copy">'+esc(manuscriptLabel(novel))+'</p><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">Open GitHub ↗</a></div></section></div><section class="panel resource-panel"><div class="panel-head"><div><h3>Novel documents</h3><p>Source files stored in my-novels</p></div></div>'+renderResourceList(novel,"about")+'</section>';
+ }else if(selectedNovelTab==="chapters"){body=renderNovelChapters(novel);}
+ else if(selectedNovelTab==="publishing"){const c=novelState(novel.folder).contract||{};body='<section class="panel"><div class="panel-head"><div><h3>Publishing & contract</h3><p>Manual WebNovel tracking</p></div><button class="button secondary small" data-edit-contract="'+esc(novel.folder)+'">Edit contract</button></div><div class="panel-body"><div class="detail-grid"><div><small class="muted">Contract status</small><p>'+pill(c.status||"Not recorded",c.status==="Contracted"?"green":"gray")+'</p></div><div><small class="muted">Published chapters</small><p><strong>'+released+' / '+novel.chapterCount+'</strong></p></div><div><small class="muted">Listing</small><p>'+(c.webNovelUrl?'<a class="text-link" target="_blank" rel="noopener noreferrer" href="'+esc(c.webNovelUrl)+'">Open listing ↗</a>':"Not linked")+'</p></div><div><small class="muted">Decision date</small><p>'+esc(c.decisionDate||"Not recorded")+'</p></div></div></div></section><section class="panel resource-panel"><div class="panel-head"><div><h3>Release documents</h3></div></div>'+renderResourceList(novel,"publishing")+'</section>';}
+ else{body='<section class="panel resource-panel"><div class="panel-head"><div><h3>'+esc(tabs.find(t=>t[0]===selectedNovelTab)[1])+'</h3><p>Active source documents; archived and research-only files are excluded.</p></div></div>'+renderResourceList(novel,selectedNovelTab)+'</section>';}
+ $("#view-content").innerHTML='<div class="novel-detail-top"><button class="back-link" data-back-library>← All novels</button><div class="novel-detail-heading"><div><div class="heading-kicker">NOVEL WORKSPACE</div><h1>'+esc(novel.title)+'</h1><p>'+esc(novel.genre)+'</p></div><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div><nav class="novel-tabs">'+tabbar+'</nav><div class="novel-tab-content">'+body+'</div>';
+ $("#page-title").textContent=novel.title;
+ document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;renderNovelDetail();}));
+ document.querySelector("[data-back-library]").addEventListener("click",()=>navigate("novels"));
+ document.querySelectorAll("[data-read-chapter]").forEach(b=>b.addEventListener("click",()=>{const ch=novel.chapters.find(x=>x.number===Number(b.dataset.readChapter));if(ch)openChapterReader({...ch,novel});}));
+ document.querySelectorAll("[data-chapter-approval],[data-chapter-release]").forEach(b=>b.addEventListener("click",()=>toggleChapterFlag(novel,Number(b.dataset.number),b.hasAttribute("data-chapter-approval")?"approval":"release")));
+ document.querySelectorAll("[data-read-document]").forEach(b=>b.addEventListener("click",()=>openNovelDocument(b.dataset.readDocument)));
+ document.querySelectorAll("[data-edit-contract]").forEach(b=>b.addEventListener("click",()=>openContractEditor(b.dataset.editContract)));
+}
+function renderNovelChapters(novel){
+ const rows=novel.chapters.slice().sort((a,b)=>a.number-b.number).map(ch=>{
+ const approved=isChapterApproved(novel,ch),released=getChapterState(novel.folder,ch.number).publicationStatus==="published";
+ return '<article class="toc-row"><button class="toc-chapter-open" data-read-chapter="'+ch.number+'"><span class="toc-number">CHAPTER '+String(ch.number).padStart(3,"0")+'</span><strong>'+esc(ch.title)+'</strong><small>Read chapter →</small></button><div class="toc-statuses"><button class="status-toggle '+(approved?"is-on approved":"")+'" data-chapter-approval data-number="'+ch.number+'" aria-pressed="'+approved+'"><span class="status-indicator">'+(approved?"✓":"")+'</span>Approved</button><button class="status-toggle '+(released?"is-on released":"")+'" data-chapter-release data-number="'+ch.number+'" aria-pressed="'+released+'"><span class="status-indicator">'+(released?"✓":"")+'</span>Released</button></div></article>';
+ }).join("");
+ return '<section class="panel toc-panel"><div class="toc-summary"><div><h3>Table of Contents</h3><p>'+novel.chapterCount+' chapters · select a title to read</p></div><div class="toc-counts"><span>'+novel.chapterCount+' total</span><span>'+novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length+' approved</span><span>'+novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length+' released</span></div></div><div class="toc-list">'+(rows||'<div class="empty-state">No chapter files found.</div>')+'</div><div class="toc-footnote">Approval and release are independent. Existing explicit author approvals are retained; unchecked means no approval/release flag is recorded.</div></section>';
+}
+function renderResourceList(novel,category){
+ const docs=(novel.documents||[]).filter(d=>d.category===category);
+ if(!docs.length)return '<div class="empty-state"><strong>No documents found</strong>No matching active source documents were found in this novel folder.</div>';
+ return '<div class="resource-list">'+docs.map(d=>'<button class="resource-row-button" data-read-document="'+esc(d.path)+'"><span class="resource-file">MD</span><span><strong>'+esc(d.title)+'</strong><small>'+esc(d.path)+'</small></span><span class="resource-open">Open ↗</span></button>').join("")+'</div>';
+}
+async function openNovelDocument(path){
+ document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");$("#modal-foot").style.display="none";
+ $("#modal-title").textContent=path.split("/").pop().replace(/\.md$/i,"").replace(/[-_]/g," ");$("#modal-eyebrow").textContent=selectedNovelSlug.toUpperCase()+" · SOURCE DOCUMENT";
+ $("#modal-content").innerHTML='<div class="reader-loading"><div class="spinner"></div><span>Loading source document…</span></div>';$("#modal-backdrop").classList.remove("hidden");
+ try{const d=await request("/api/document?path="+encodeURIComponent(path));$("#modal-content").innerHTML='<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">GITHUB · MAIN</span><span>'+d.content.trim().split(/\s+/).length.toLocaleString()+' words</span></div><a class="text-link" href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><article class="reader-body">'+renderMarkdown(d.content)+'</article>';}
+ catch(e){$("#modal-content").innerHTML='<div class="reader-error"><strong>Could not load document</strong><p>'+esc(e.message)+'</p></div>';}
+}
+function toggleChapterFlag(novel,number,flag){
+ const old=getChapterState(novel.folder,number),updated={...old};
+ if(flag==="approval")updated.approval=updated.approval==="approved"?"unreviewed":"approved";
+ else updated.publicationStatus=updated.publicationStatus==="published"?"unverified":"published";
+ updated.updatedAt=new Date().toISOString();novelState(novel.folder).chapters[number]=updated;
+ addActivity("Toggled Chapter "+number+" "+flag,novel.title+" · "+(flag==="approval"?updated.approval:updated.publicationStatus));
+ renderNovelDetail();saveState();
+}
+
 function addActivity(action, detail) {
   releaseState.activity = (releaseState.activity || []);
   releaseState.activity.push({ action, detail, at: new Date().toISOString() });
   if (releaseState.activity.length > 300) releaseState.activity = releaseState.activity.slice(-300);
 }
 async function saveState() {
-  if (saveInProgress) return;
-  saveInProgress = true;
   releaseState.updatedAt = new Date().toISOString();
   localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
-  try {
-    if (!currentToken) throw new Error("No GitHub token connected. Saved locally in this browser.");
-    await request("/api/state", { method: "PUT", body: JSON.stringify({ state: releaseState }) });
-    toast("Release record saved securely to GitHub.");
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    saveInProgress = false;
-  }
+  if (!currentToken) { toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return; }
+  try { await request("/api/state", { method: "PUT", body: JSON.stringify({ state: releaseState }) }); toast("Changes saved to GitHub."); }
+  catch (error) { toast("Saved locally; GitHub sync failed: " + error.message); }
 }
 function openModal(title, eyebrow, content, onSave) {
   document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");
@@ -616,4 +665,7 @@ function openRebootEditor() {
   });
 }
 
+function applyTheme(theme){document.documentElement.dataset.theme=theme;localStorage.setItem("nrm_theme",theme);const b=$("#theme-toggle");if(b)b.textContent=theme==="dark"?"☀ Light":"☾ Dark";}
+applyTheme(localStorage.getItem("nrm_theme")||"light");
+$("#theme-toggle")?.addEventListener("click",()=>applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark"));
 init();
