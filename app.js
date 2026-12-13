@@ -154,11 +154,12 @@ function heading(kicker, title, description, actions) {
 }
 function pill(text, tone = "gray") { return '<span class="pill ' + tone + '">' + esc(text) + '</span>'; }
 function novelCover(novel, large = false) {
-  if (novel.coverUrl) return '<div class="novel-cover ' + (large ? "large" : "") + '"><img src="' + esc(novel.coverUrl) + '" alt="' + esc(novel.title) + ' cover" loading="lazy"></div>';
   const palettes = ["cover-indigo","cover-forest","cover-ember","cover-night","cover-royal","cover-slate"];
   const index = Array.from(novel.folder || novel.title).reduce((sum,char)=>sum+char.charCodeAt(0),0)%palettes.length;
   const initials = novel.title.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join("").toUpperCase();
-  return '<div class="novel-cover ' + (large ? "large" : "") + " " + palettes[index] + '"><span class="cover-ornament">✦</span><strong>' + esc(novel.title) + '</strong><small>' + esc(initials) + '</small></div>';
+  if (novel.coverUrl) return '<div class="novel-cover ' + (large ? "large" : "") + '"><img src="' + esc(novel.coverUrl) + '" alt="' + esc(novel.title) + ' cover" loading="lazy"></div>';
+  if (!large) return '<div class="novel-cover ' + palettes[index] + '">' + esc(initials) + '</div>';
+  return '<div class="novel-cover large ' + palettes[index] + '"><span class="cover-ornament">✦</span><strong>' + esc(novel.title) + '</strong><small>' + esc(initials) + '</small></div>';
 }
 
 function manuscriptLabel(novel) {
