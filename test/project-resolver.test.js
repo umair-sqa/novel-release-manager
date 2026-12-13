@@ -15,6 +15,15 @@ const project = normalizeProject({
   legacy: { folderSlug: "ember-of-the-fallen-leaf", stateKey: "ember-of-the-fallen-leaf" },
   universes: [{ universeId: "naruto", version: "1.0.0" }]
 });
+const otherProject = normalizeProject({
+  projectId: "wolf-sovereign",
+  title: "Wolf Sovereign",
+  type: "original",
+  storage: { path: "02-ORIGINAL-NOVELS/wolf-sovereign" },
+  legacy: { folderSlug: "wolf-sovereign", stateKey: "wolf-sovereign" },
+  universes: []
+});
+const projects = [project, otherProject];
 
 test("accepts safe repository paths and rejects traversal", () => {
   assert.equal(isSafeRepositoryPath("01-FANFICTION/ember/07-CHAPTERS/CHAPTER-0001.md"), true);
@@ -31,21 +40,25 @@ test("keeps stable identity, storage path and legacy release key separate", () =
 });
 
 test("resolves both the new and legacy absolute path aliases", () => {
-  const newer = resolveProjectPath([project], { path: "01-FANFICTION/ember-of-the-fallen-leaf/07-CHAPTERS/CHAPTER-0001.md" });
-  const older = resolveProjectPath([project], { path: "ember-of-the-fallen-leaf/07-CHAPTERS/CHAPTER-0001.md" });
-  const byId = resolveProjectPath([project], { projectId: project.projectId, path: "07-CHAPTERS/CHAPTER-0001.md" });
+  const newer = resolveProjectPath(projects, { path: "01-FANFICTION/ember-of-the-fallen-leaf/07-CHAPTERS/CHAPTER-0001.md" });
+  const older = resolveProjectPath(projects, { path: "ember-of-the-fallen-leaf/07-CHAPTERS/CHAPTER-0001.md" });
+  const byId = resolveProjectPath(projects, { projectId: project.projectId, path: "07-CHAPTERS/CHAPTER-0001.md" });
   assert.equal(newer.storagePath, "01-FANFICTION/ember-of-the-fallen-leaf/07-CHAPTERS/CHAPTER-0001.md");
   assert.equal(older.storagePath, newer.storagePath);
   assert.equal(byId.storagePath, newer.storagePath);
 });
 
 test("rejects traversal and paths belonging to a different project", () => {
-  assert.throws(() => resolveProjectPath([project], { projectId: project.projectId, path: "wolf-sovereign/07-CHAPTERS/CHAPTER-0001.md" }));
-  assert.throws(() => resolveProjectPath([project], { projectId: project.projectId, path: "../outside.md" }));
+  assert.throws(() => resolveProjectPath(projects, { projectId: project.projectId, path: "wolf-sovereign/07-CHAPTERS/CHAPTER-0001.md" }));
+  assert.throws(() => resolveProjectPath(projects, { projectId: project.projectId, path: "../outside.md" }));
 });
 
 test("legacy index fallback remains readable before migration", () => {
-  const parsed = parseLegacyIndex("| Novel | Folder | Genre | Status | Progress |\\n| Test | [my-novel/](my-novel/) | Fantasy | IDEA | 0 chapters |");
+  const fixture = [
+    "| Novel | Folder | Genre | Status | Progress |",
+    "| Test | [my-novel/](my-novel/) | Fantasy | IDEA | 0 chapters |"
+  ].join("\n");
+  const parsed = parseLegacyIndex(fixture);
   assert.equal(parsed.length, 1);
   const legacy = normalizeProject(parsed[0]);
   assert.equal(legacy.storagePath, "my-novel");
