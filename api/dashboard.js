@@ -100,7 +100,8 @@ module.exports = async function handler(req, res) {
         else if(/world|setting|ecology|biology|geography|climate|fauna|magic|physical|civilization|atlas/.test(normalized))category="worldbuilding";
         else if(/outline|structure|roadmap|arc|plan/.test(normalized))category="outlines";
         else if(/continuity|timeline|canon|ledger|chronology/.test(normalized)||relative.startsWith("08-CONTINUITY/"))category="storybook";
-        else if(/story.book|story.bible|novel.brief|readme/.test(normalized))category="storybook";
+        else if(/novel.brief/.test(normalized))category="about";
+        else if(/story.book|story.bible|readme/.test(normalized))category="storybook";
         return {title:base.replace(/\.md$/i,"").replace(/^\d+-/,"").replace(/[-_]/g," ").replace(/\b\w/g,letter=>letter.toUpperCase()),path:file.path,category,url:"https://github.com/"+OWNER+"/"+NOVELS_REPO+"/blob/main/"+file.path,size:file.size};
       });
       const coverFile=novelFiles.find(file=>/\.(png|jpe?g|webp)$/i.test(file.path)&&!/(archive|revision|research)/i.test(file.path)&&/(^|\/)(cover|artwork|assets?)(\/|$)|cover\./i.test(file.path));
