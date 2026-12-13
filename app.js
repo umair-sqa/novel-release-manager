@@ -18,6 +18,7 @@ let activeChapter = null;
 let readerChapter = null;
 let currentToken = sessionStorage.getItem("nrm_github_token") || "";
 let saveInProgress = false;
+let saveQueue = Promise.resolve();
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
@@ -562,10 +563,15 @@ function addActivity(action, detail) {
 async function saveState() {
   releaseState.updatedAt = new Date().toISOString();
   localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
-  if (!currentToken) { toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return; }
-  try { await request("/api/state", { method: "PUT", body: JSON.stringify({ state: releaseState }) }); toast("Changes saved to GitHub."); }
-  catch (error) { toast("Saved locally; GitHub sync failed: " + error.message); }
+  if (!currentToken) { toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return Promise.resolve(); }
+  const snapshot = structuredClone(releaseState);
+  saveQueue = saveQueue.then(async () => {
+    await request("/api/state", { method: "PUT", body: JSON.stringify({ state: snapshot }) });
+    toast("Changes saved to GitHub.");
+  }).catch(error => { toast("Saved locally; GitHub sync failed: " + error.message); });
+  return saveQueue;
 }
+
 function openModal(title, eyebrow, content, onSave) {
   document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");
   $("#modal-foot").style.display = "";
