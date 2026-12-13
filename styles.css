@@ -67,3 +67,10 @@
 :root[data-theme="dark"] .status-toggle.is-on.approved{background:var(--green-soft);color:var(--green)}
 :root[data-theme="dark"] .status-toggle.is-on.released{background:var(--blue-soft);color:var(--blue)}
 :root[data-theme="dark"] .page-footer{color:var(--muted)}
+
+/* Scheduled chapter status and novel archive action */
+.status-toggle.is-on.scheduled{background:#fff6df;border-color:#f0d58c;color:#9a6700}
+.status-toggle.is-on.scheduled .status-indicator{border-color:currentColor}
+.novel-workspace-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+:root[data-theme="dark"] .status-toggle.is-on.scheduled{background:#3a301b;border-color:#80652b;color:#f0c66a}
+@media(max-width:600px){.novel-workspace-actions{gap:9px}.toc-statuses{flex-wrap:wrap}.status-toggle{padding:6px 8px}}
