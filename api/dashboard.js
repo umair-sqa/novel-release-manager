@@ -157,7 +157,8 @@ module.exports = async function handler(req, res) {
         "Projects use pinned shared-universe versions. A newer universe version is never adopted automatically.",
         "GitHub chapter presence does not prove WebNovel publication.",
         "Platform publication is unverified until manually recorded or independently verified.",
-        "Only chapter-specific evidence recorded in RELEASE-REGISTER.md is pre-populated."
+        "Only chapter-specific evidence recorded in RELEASE-REGISTER.md is pre-populated.",
+        "Dashboard chapter counts are raw CHAPTER-* Markdown files present in the repository; they may differ from dated Release Register snapshots and are not approval or canon counts."
       ]
     });
   } catch (error) {
