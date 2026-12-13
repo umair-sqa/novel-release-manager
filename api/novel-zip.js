@@ -1,5 +1,6 @@
 const { deflateRawSync } = require("zlib");
 const { json, isAuthenticated, bearerToken, githubFetch } = require("../lib/server");
+const { loadProjectRegistry, findProject } = require("../lib/project-resolver");
 
 const OWNER = "umair-sqa";
 const REPO = "my-novels";
@@ -97,17 +98,22 @@ async function mapLimit(items, limit, worker) {
 module.exports = async function handler(req, res) {
   if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
   if (!isAuthenticated(req)) return json(res, 401, { error: "Authentication required." });
-  const slug = String((req.query && req.query.novel) || "");
-  if (!/^[a-z0-9-]{1,100}$/i.test(slug)) return json(res, 400, { error: "A valid novel folder is required." });
+  const query = req.query || {};
+  const identifier = String(query.projectId || query.novel || "");
+  if (!/^[a-z0-9-]{1,100}$/i.test(identifier)) return json(res, 400, { error: "A valid project ID or legacy folder is required." });
   try {
     const token = bearerToken(req);
+    const projects = await loadProjectRegistry(token);
+    const project = findProject(projects, identifier);
+    if (!project) return json(res, 404, { error: "Project was not found in the current project index." });
+    const storagePath = project.storagePath;
     const tree = await githubFetch("https://api.github.com/repos/" + OWNER + "/" + REPO + "/git/trees/main?recursive=1", token);
     if (!Array.isArray(tree.tree) || tree.truncated) {
       return json(res, 502, { error: "GitHub returned an incomplete repository file listing. Try again later." });
     }
     const files = tree.tree.filter(file =>
       file.type === "blob" &&
-      file.path.startsWith(slug + "/") &&
+      file.path.startsWith(storagePath + "/") &&
       /\.md$/i.test(file.path)
     ).sort((a, b) => a.path.localeCompare(b.path));
     if (!files.length) return json(res, 404, { error: "No Markdown files were found for this novel." });
@@ -122,14 +128,14 @@ module.exports = async function handler(req, res) {
       if (data.toString("utf8").startsWith("version https://git-lfs.github.com/spec/v1")) {
         throw new Error("Git LFS Markdown files cannot be included in this export: " + file.path);
       }
-      return { name: file.path.slice(slug.length + 1), data };
+      return { name: file.path.slice(storagePath.length + 1), data };
     });
     const totalBytes = entries.reduce((sum, entry) => sum + entry.data.length, 0);
     if (totalBytes > MAX_TOTAL_BYTES) return json(res, 413, { error: "The novel's Markdown files exceed the 40 MB ZIP export limit." });
     const archive = buildZip(entries);
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/zip");
-    res.setHeader("Content-Disposition", 'attachment; filename="' + slug + '.zip"');
+    res.setHeader("Content-Disposition", 'attachment; filename="' + project.projectId + '.zip"');
     res.setHeader("Content-Length", String(archive.length));
     res.setHeader("Cache-Control", "private, no-store, max-age=0");
     res.end(archive);

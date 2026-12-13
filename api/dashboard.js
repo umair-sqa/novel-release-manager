@@ -1,28 +1,10 @@
 const { json, isAuthenticated, bearerToken, githubFetch } = require("../lib/server");
+const { loadProjectRegistry, loadUniverseIndex } = require("../lib/project-resolver");
 
 const OWNER = "umair-sqa";
 const NOVELS_REPO = "my-novels";
 const WRITING_REPO = "novel-prompt-book";
 const REVIEW_REPO = "novel-review-prompt-book";
-
-function parseNovelIndex(markdown) {
-  const rows = [];
-  for (const line of markdown.split("\n")) {
-    const match = line.match(/^\|\s*([^|]+)\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*$/);
-    if (!match) continue;
-    const title = match[1].trim();
-    const folder = match[3].split("/")[0];
-    if (!folder || title === "Novel" || folder.startsWith("---")) continue;
-    rows.push({
-      title,
-      folder,
-      genre: match[4].trim(),
-      status: match[5].trim(),
-      progress: match[6].trim()
-    });
-  }
-  return rows;
-}
 
 function cleanTitle(filename) {
   return filename.replace(/^CHAPTER-\d+-?/i, "").replace(/\.md$/i, "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -56,67 +38,97 @@ function inferEvidence(slug, number) {
   return { gate: "Not specified", approval: "Not recorded", note: "No chapter-specific approval evidence was found in the release register." };
 }
 
+function safeRawUrl(path) {
+  return "https://raw.githubusercontent.com/" + OWNER + "/" + NOVELS_REPO + "/main/" +
+    path.split("/").map(encodeURIComponent).join("/");
+}
+
+function documentCategory(relative) {
+  const base = relative.split("/").pop();
+  const normalized = base.toLowerCase();
+  if (/character|cast|relationship/.test(normalized)) return "characters";
+  if (/world|setting|ecology|biology|geography|climate|fauna|magic|physical|civilization|atlas/.test(normalized)) return "worldbuilding";
+  if (/outline|structure|roadmap|arc|plan/.test(normalized)) return "outlines";
+  if (/continuity|timeline|canon|ledger|chronology/.test(normalized) || relative.startsWith("08-CONTINUITY/")) return "storybook";
+  if (/novel.brief/.test(normalized)) return "about";
+  if (/story.book|story.bible|readme/.test(normalized)) return "storybook";
+  return "about";
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
   if (!isAuthenticated(req)) return json(res, 401, { error: "Authentication required." });
   const token = bearerToken(req);
   try {
     const base = "https://api.github.com/repos/" + OWNER + "/" + NOVELS_REPO;
-    const [indexFile, registerFile, tree, branches, pulls] = await Promise.all([
-      githubFetch(base + "/contents/NOVEL-INDEX.md"),
-      githubFetch(base + "/contents/RELEASE-REGISTER.md"),
-      githubFetch(base + "/git/trees/main?recursive=1"),
-      githubFetch(base + "/branches?per_page=100"),
-      githubFetch(base + "/pulls?state=open&per_page=100")
+    const [registerFile, tree, branches, pulls, projects, universeIndex] = await Promise.all([
+      githubFetch(base + "/contents/RELEASE-REGISTER.md?ref=main", token),
+      githubFetch(base + "/git/trees/main?recursive=1", token),
+      githubFetch(base + "/branches?per_page=100", token),
+      githubFetch(base + "/pulls?state=open&per_page=100", token),
+      loadProjectRegistry(token),
+      loadUniverseIndex(token).catch(() => ({ schemaVersion: 1, universes: [] }))
     ]);
-    const index = Buffer.from(indexFile.content, "base64").toString("utf8");
+    if (tree.truncated) throw new Error("GitHub returned a truncated manuscript tree. Refresh again before using incomplete data.");
     const register = Buffer.from(registerFile.content, "base64").toString("utf8");
     const files = Array.isArray(tree.tree) ? tree.tree : [];
-    const indexRows = parseNovelIndex(index);
-    const novels = indexRows.map((row) => {
+    const novels = projects.map((row) => {
+      const chapterPrefix = row.storagePath + "/07-CHAPTERS/";
       const chapterFiles = files
-        .filter((file) => file.type === "blob" && file.path.startsWith(row.folder + "/07-CHAPTERS/") && /^CHAPTER-\d+.*\.md$/i.test(file.path.split("/").pop()))
+        .filter((file) => file.type === "blob" && file.path.startsWith(chapterPrefix) && /^CHAPTER-\d+.*\.md$/i.test(file.path.split("/").pop()))
         .sort((a, b) => a.path.localeCompare(b.path));
       const chapters = chapterFiles.map((file) => {
         const match = file.path.match(/CHAPTER-(\d+)/i);
         const number = match ? Number(match[1]) : 0;
-        const evidence = inferEvidence(row.folder, number);
         return {
           number,
           title: cleanTitle(file.path.split("/").pop()),
           path: file.path,
           sha: file.sha,
-          url: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/blob/main/" + file.path,
-          evidence,
+          url: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/blob/main/" + file.path.split("/").map(encodeURIComponent).join("/"),
+          evidence: inferEvidence(row.folder, number),
           platformStatus: "Unverified"
         };
       });
-      const novelFiles = files.filter(file => file.type === "blob" && file.path.startsWith(row.folder + "/"));
-      const markdownFiles = novelFiles.filter(file => /\.md$/i.test(file.path) && !/(^|\/)(07-CHAPTERS|chapters|10-ARCHIVE|archive|11-REVISION|revision|09-RESEARCH|research)(\/|$)/i.test(file.path));
-      const documents = markdownFiles.map(file => {
-        const relative=file.path.slice(row.folder.length+1),base=relative.split("/").pop(),normalized=base.toLowerCase();
-        let category="about";
-        if(/character|cast|relationship/.test(normalized))category="characters";
-        else if(/world|setting|ecology|biology|geography|climate|fauna|magic|physical|civilization|atlas/.test(normalized))category="worldbuilding";
-        else if(/outline|structure|roadmap|arc|plan/.test(normalized))category="outlines";
-        else if(/continuity|timeline|canon|ledger|chronology/.test(normalized)||relative.startsWith("08-CONTINUITY/"))category="storybook";
-        else if(/novel.brief/.test(normalized))category="about";
-        else if(/story.book|story.bible|readme/.test(normalized))category="storybook";
-        return {title:base.replace(/\.md$/i,"").replace(/^\d+-/,"").replace(/[-_]/g," ").replace(/\b\w/g,letter=>letter.toUpperCase()),path:file.path,category,url:"https://github.com/"+OWNER+"/"+NOVELS_REPO+"/blob/main/"+file.path,size:file.size};
+      const projectFiles = files.filter((file) => file.type === "blob" && file.path.startsWith(row.storagePath + "/"));
+      const markdownFiles = projectFiles.filter((file) =>
+        /\.md$/i.test(file.path) &&
+        !/(^|\/)(07-CHAPTERS|chapters|10-ARCHIVE|archive|11-REVISION|revision|09-RESEARCH|research)(\/|$)/i.test(file.path)
+      );
+      const documents = markdownFiles.map((file) => {
+        const relative = file.path.slice(row.storagePath.length + 1);
+        const baseName = relative.split("/").pop();
+        return {
+          title: baseName.replace(/\.md$/i, "").replace(/^\d+-/, "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          path: file.path,
+          category: documentCategory(relative),
+          url: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/blob/main/" + file.path.split("/").map(encodeURIComponent).join("/"),
+          size: file.size
+        };
       });
-      const coverFile=novelFiles.find(file=>/\.(png|jpe?g|webp)$/i.test(file.path)&&!/(archive|revision|research)/i.test(file.path)&&/(^|\/)(cover|artwork|assets?)(\/|$)|cover\./i.test(file.path));
-      const registerRow = register.split("\\n").find((line) => line.includes("(" + row.folder + "/)"));
+      const coverFile = projectFiles.find((file) =>
+        /\.(png|jpe?g|webp)$/i.test(file.path) &&
+        !/(archive|revision|research)/i.test(file.path) &&
+        /(^|\/)(cover|artwork|assets?)(\/|$)|cover\./i.test(file.path)
+      );
+      const registerRow = register.split(/\r?\n/).find((line) => line.includes("(" + row.storagePath + "/)"));
       return {
         ...row,
         description: "",
-        coverUrl: coverFile ? "https://raw.githubusercontent.com/" + OWNER + "/" + NOVELS_REPO + "/main/" + coverFile.path.split("/").map(encodeURIComponent).join("/") : "",
+        coverUrl: coverFile ? safeRawUrl(coverFile.path) : "",
         documents,
         chapterCount: chapters.length,
         chapters,
         releaseEvidence: registerRow || "",
-        repositoryUrl: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/tree/main/" + row.folder
+        repositoryUrl: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/tree/main/" + row.storagePath,
+        universes: row.universes || []
       };
     });
+    const universes = (Array.isArray(universeIndex.universes) ? universeIndex.universes : []).map((universe) => ({
+      ...universe,
+      linkedProjects: novels.filter((novel) => novel.universes.some((ref) => ref.universeId === universe.universeId))
+        .map((novel) => ({ projectId: novel.projectId, title: novel.title, folder: novel.folder, storagePath: novel.storagePath }))
+    }));
     const privateRepos = [
       { name: WRITING_REPO, label: "Writing prompt book" },
       { name: REVIEW_REPO, label: "Review prompt book" }
@@ -132,13 +144,17 @@ module.exports = async function handler(req, res) {
     }));
     return json(res, 200, {
       syncedAt: new Date().toISOString(),
-      source: { repository: OWNER + "/" + NOVELS_REPO, branch: "main", commit: tree.sha, updated: tree.truncated ? "Partial tree response" : "Complete tree response" },
+      source: { repository: OWNER + "/" + NOVELS_REPO, branch: "main", commit: tree.sha, updated: "Complete tree response" },
+      projects: novels,
       novels,
+      universes,
       totalChapters: novels.reduce((sum, novel) => sum + novel.chapterCount, 0),
       branches: branches.map((branch) => branch.name),
       openPullRequests: pulls.map((pr) => ({ number: pr.number, title: pr.title, url: pr.html_url, draft: pr.draft, head: pr.head && pr.head.ref, base: pr.base && pr.base.ref })),
       promptConnections,
       notes: [
+        "Project identity is a stable projectId; legacy folder slugs remain the release-state key during compatibility.",
+        "Projects use pinned shared-universe versions. A newer universe version is never adopted automatically.",
         "GitHub chapter presence does not prove WebNovel publication.",
         "Platform publication is unverified until manually recorded or independently verified.",
         "Only chapter-specific evidence recorded in RELEASE-REGISTER.md is pre-populated."

@@ -7,6 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "check": "node --check api/session.js && node --check api/dashboard.js && node --check api/chapter.js && node --check api/novel-zip.js && node --check api/state.js && node --check lib/server.js && node --check app.js"
+    "check": "node --check api/session.js && node --check api/dashboard.js && node --check api/chapter.js && node --check api/document.js && node --check api/novel-zip.js && node --check api/state.js && node --check lib/server.js && node --check lib/project-resolver.js && node --check app.js && node --test test/*.test.js",
+    "test": "node --test test/*.test.js"
   }
 }
