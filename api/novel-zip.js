@@ -143,3 +143,5 @@ module.exports = async function handler(req, res) {
     return json(res, error.status || 502, { error: error.message || "Unable to create the novel ZIP archive." });
   }
 };
+
+module.exports.buildZip = buildZip;
