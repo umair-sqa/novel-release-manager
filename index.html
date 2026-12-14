@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/release-state.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -38,7 +39,11 @@
       </div>
       <div class="workspace-label">WORKSPACE</div>
       <nav id="main-nav" class="main-nav">
-        <button class="nav-item active" data-view="novels"><span class="nav-icon">▤</span><span>My novels</span><span class="nav-count" id="nav-novel-count">—</span></button>
+        <button class="nav-item active" data-view="novels"><span class="nav-icon">▤</span><span>All projects</span><span class="nav-count" id="nav-novel-count">—</span></button>
+        <button class="nav-item" data-view="universes"><span class="nav-icon">✦</span><span>Shared universes</span></button>
+        <button class="nav-item" data-view="fanfiction"><span class="nav-icon">✎</span><span>Fanfiction</span></button>
+        <button class="nav-item" data-view="originals"><span class="nav-icon">◇</span><span>Original novels</span></button>
+        <div class="nav-divider"></div>
         <button class="nav-item" data-view="chapters"><span class="nav-icon">☷</span><span>Chapter manager</span></button>
         <button class="nav-item" data-view="pipeline"><span class="nav-icon">⇢</span><span>Release pipeline</span></button>
         <div class="nav-divider"></div>

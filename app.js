@@ -6,6 +6,7 @@ const APP_REPO = "novel-release-manager";
 const DEFAULT_STATE = { version: 1, novels: {}, activity: [] };
 let dashboard = null;
 let releaseState = structuredClone(DEFAULT_STATE);
+let releaseStateSource = "default";
 let currentView = "novels";
 let selectedNovelSlug = "";
 let selectedNovelTab = "about";
@@ -108,15 +109,32 @@ async function loadDashboard(manual) {
     dashboard = await request("/api/dashboard");
     try {
       const result = await request("/api/state");
-      releaseState = result.state || structuredClone(DEFAULT_STATE);
-      localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+      const hydration = window.NRMReleaseState.hydrate({
+        persisted: result.persisted === true,
+        state: result.state,
+        cachedRaw: localStorage.getItem("nrm_release_state")
+      });
+      releaseState = hydration.state;
+      releaseStateSource = hydration.source;
+      if (hydration.writeCache) localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+      if (manual && hydration.warning) toast(hydration.warning);
     } catch (error) {
-      const cached = localStorage.getItem("nrm_release_state");
-      releaseState = cached ? JSON.parse(cached) : structuredClone(DEFAULT_STATE);
-      if (manual) toast("GitHub data refreshed. Release records are using this browser's local copy: " + error.message);
+      const hydration = window.NRMReleaseState.hydrate({
+        persisted: false,
+        cachedRaw: localStorage.getItem("nrm_release_state")
+      });
+      releaseState = hydration.state;
+      releaseStateSource = hydration.source;
+      if (manual) toast("GitHub release-state sync was unavailable. " + (hydration.warning || error.message));
     }
     $("#nav-novel-count").textContent = dashboard.novels.length;
-    setSyncLabel("Synced " + new Date(dashboard.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "green");
+    if (releaseStateSource === "github") {
+      setSyncLabel("Synced " + new Date(dashboard.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "green");
+    } else if (releaseStateSource === "browser") {
+      setSyncLabel("Browser copy · not synced", "amber");
+    } else {
+      setSyncLabel("No saved GitHub state", "amber");
+    }
     updateNotice();
     renderView();
     if (manual) toast("GitHub repository synchronized.");
@@ -140,13 +158,13 @@ function navigate(view) {
   currentView = view;
   chapterPage = 1;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
-  const labels = { overview: "My novels", novels: "My novels", "novel-detail": "Novel workspace", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
+  const labels = { overview: "All projects", novels: "All projects", fanfiction: "Fanfiction", originals: "Original novels", universes: "Shared universes", "novel-detail": "Project workspace", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
   $("#page-title").textContent = labels[view] || "Overview";
   renderView();
 }
 function renderView() {
   if (!dashboard) return;
-  const views = { overview: renderNovels, novels: renderNovels, "novel-detail": renderNovelDetail, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
+  const views = { overview: renderNovels, novels: renderNovels, fanfiction: renderNovels, originals: renderNovels, universes: renderUniverses, "novel-detail": renderNovelDetail, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
   (views[currentView] || renderOverview)();
 }
 function heading(kicker, title, description, actions) {
@@ -195,11 +213,11 @@ function renderOverview() {
   if (unrecordedContracts) actionItems.push({ icon: "▣", tone: "", title: unrecordedContracts + " contract records not configured", detail: "No contract status is inferred from manuscript rebuilds.", action: "contracts", label: "Update" });
   const notRecorded = novels.filter((novel) => !novelState(novel.folder).webNovelUrl).length;
   if (notRecorded) actionItems.push({ icon: "◎", tone: "red", title: notRecorded + " WebNovel listings not linked", detail: "Add listing URLs to enable manual chapter reconciliation.", action: "webnovel", label: "Set up" });
-  const novelRows = novels.map((novel) => '<tr><td><div class="novel-cell">' + novelCover(novel) + '<div><strong>' + esc(novel.title) + '</strong><small>' + esc(novel.genre) + '</small></div></div></td><td>' + pill(novel.status, statusTone(novel.status)) + '</td><td><strong>' + novel.chapterCount + '</strong> <span class="muted">chapters</span></td><td><div style="max-width:150px"><div class="progress-track"><div class="progress-fill" style="width:' + Math.min(novel.chapterCount / Math.max(1, totalChapters) * 100 * 3, 100) + '%"></div></div><div class="progress-caption"><span>' + esc(manuscriptLabel(novel)) + '</span></div></div></td><td>' + pill(novelState(novel.folder).webNovelUrl ? "Listing linked" : "Not configured", novelState(novel.folder).webNovelUrl ? "green" : "gray") + '</td><td><button class="text-link" data-open-novel="' + esc(novel.folder) + '">View →</button></td></tr>').join("");
+  const novelRows = novels.map((novel) => '<tr><td><div class="novel-cell">' + novelCover(novel) + '<div><strong>' + esc(novel.title) + '</strong><small>' + esc(novel.genre) + '</small></div></div></td><td>' + pill(novel.status, statusTone(novel.status)) + '</td><td><strong>' + novel.chapterCount + '</strong> <span class="muted">chapter files</span></td><td><div style="max-width:150px"><div class="progress-track"><div class="progress-fill" style="width:' + Math.min(novel.chapterCount / Math.max(1, totalChapters) * 100 * 3, 100) + '%"></div></div><div class="progress-caption"><span>' + esc(manuscriptLabel(novel)) + '</span></div></div></td><td>' + pill(novelState(novel.folder).webNovelUrl ? "Listing linked" : "Not configured", novelState(novel.folder).webNovelUrl ? "green" : "gray") + '</td><td><button class="text-link" data-open-novel="' + esc(novel.folder) + '">View →</button></td></tr>').join("");
   const pipelineRows = novels.slice(0, 5).map((novel) => {
     const progress = novel.folder === "naruto-the-world-madara-could-not-control" ? 3 : novel.folder === "the-last-winter-of-wyrm" ? 2 : novel.folder === "ember-of-the-fallen-leaf" || novel.folder === "the-shadow-that-cultivates" ? 1 : 1;
     const stages = [0, 1, 2, 3].map((n) => '<span class="stage-dot ' + (n < progress ? "done" : n === progress ? "current" : "") + '"></span>').join("");
-    return '<div class="pipeline-row"><div class="pipeline-title"><strong>' + esc(novel.title) + '</strong><small>' + novel.chapterCount + ' manuscript chapters</small></div><div class="pipeline-stage">' + stages + '</div><div class="pipeline-stage-label">' + esc(manuscriptLabel(novel).split("·")[0].trim()) + '</div></div>';
+    return '<div class="pipeline-row"><div class="pipeline-title"><strong>' + esc(novel.title) + '</strong><small>' + novel.chapterCount + ' chapter files present</small></div><div class="pipeline-stage">' + stages + '</div><div class="pipeline-stage-label">' + esc(manuscriptLabel(novel).split("·")[0].trim()) + '</div></div>';
   }).join("");
   $("#view-content").innerHTML = heading("PORTFOLIO OVERVIEW", "Your stories, at a glance.", "A single place to see manuscript progress, release readiness and what needs your attention.", '<button class="button secondary" data-goto="chapters">Open chapter manager →</button>') +
     '<div class="grid stats-grid">' +
@@ -215,15 +233,69 @@ function renderOverview() {
   bindCommon();
 }
 function renderNovels() {
-  const filtered = dashboard.novels.filter(novel => !novelSearch || (novel.title+" "+novel.genre).toLowerCase().includes(novelSearch.toLowerCase()));
+  const allProjects = dashboard.projects || dashboard.novels;
+  const typeFilter = currentView === "fanfiction" ? "fanfiction" : currentView === "originals" ? "original" : "";
+  const filtered = allProjects.filter(novel =>
+    (!typeFilter || novel.type === typeFilter) &&
+    (!novelSearch || (novel.title + " " + novel.genre + " " + (novel.universes || []).map(ref => ref.universeId).join(" ")).toLowerCase().includes(novelSearch.toLowerCase()))
+  );
+  const universeName = id => {
+    const item = (dashboard.universes || []).find(universe => universe.universeId === id);
+    return item ? item.name : id;
+  };
   const cards = filtered.map(novel => {
-    const approved=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length;
-    const released=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
-    return '<button class="library-card" type="button" data-open-novel="'+esc(novel.folder)+'"><div class="library-cover-wrap">'+novelCover(novel,true)+'</div><div class="library-card-copy"><h3>'+esc(novel.title)+'</h3><p>'+esc(novel.genre)+'</p><div class="library-card-meta"><span>'+novel.chapterCount+' chapters</span><span>'+approved+' approved</span><span>'+released+' released</span></div><div class="library-card-status">'+pill(novel.status,statusTone(novel.status))+'</div></div></button>';
+    const approved = novel.chapters.filter(ch => isChapterApproved(novel, ch)).length;
+    const scheduled = novel.chapters.filter(ch => {
+      const record = getChapterState(novel.folder, ch.number);
+      return record.scheduled === true || (record.scheduled !== false && record.publicationStatus === "scheduled");
+    }).length;
+    const released = novel.chapters.filter(ch => getChapterState(novel.folder, ch.number).publicationStatus === "published").length;
+    const links = (novel.universes || []).map(ref => pill(universeName(ref.universeId) + " · v" + ref.version, "blue")).join("");
+    const kind = novel.type === "fanfiction" ? "Fanfiction" : "Original";
+    return '<button class="library-card" type="button" data-open-novel="' + esc(novel.projectId || novel.folder) + '">' +
+      '<div class="library-cover-wrap">' + novelCover(novel, true) + '</div>' +
+      '<div class="library-card-copy"><div class="library-card-tags">' + pill(kind, "gray") + '</div>' +
+      '<h3>' + esc(novel.title) + '</h3><p>' + esc(novel.genre) + '</p>' +
+      (links ? '<div class="library-card-universes">' + links + '</div>' : '') +
+      '<div class="library-card-meta"><span>' + novel.chapterCount + ' chapter files</span><span>' + approved + ' approved</span><span>' + scheduled + ' scheduled</span><span>' + released + ' released</span></div>' +
+      '<div class="library-card-status">' + pill(novel.status, statusTone(novel.status)) + '</div></div></button>';
   }).join("");
-  $("#view-content").innerHTML=heading("YOUR LIBRARY","My novels","Choose a book to open its chapters, story bible, characters, worldbuilding and release records.",'<button class="button secondary" data-goto="settings">Repository settings</button>')+'<div class="library-toolbar"><label class="search-box"><span>⌕</span><input id="novel-search" placeholder="Search your library…" value="'+esc(novelSearch)+'"></label><span class="muted">'+filtered.length+' novels</span></div>'+(cards?'<div class="library-grid">'+cards+'</div>':'<div class="panel empty-state"><strong>No novels found</strong>Try another title or genre.</div>');
+  const title = currentView === "fanfiction" ? "Fanfiction" : currentView === "originals" ? "Original Novels" : "All Projects";
+  const description = currentView === "fanfiction" ? "Projects based on existing fictional universes, with local adaptation layers." :
+    currentView === "originals" ? "Original projects and reserved concepts, separate from shared franchise libraries." :
+    "Your novel portfolio. Open a project to read chapters, inspect story documents and manage release records.";
+  $("#view-content").innerHTML = heading("PROJECT PORTFOLIO", title, description,
+    '<button class="button secondary" data-goto="universes">Shared universes</button>') +
+    '<div class="library-toolbar"><label class="search-box"><span>⌕</span><input id="novel-search" placeholder="Search projects…" value="' + esc(novelSearch) + '"></label><span class="muted">' + filtered.length + ' projects</span></div>' +
+    (cards ? '<div class="library-grid">' + cards + '</div>' : '<div class="panel empty-state"><strong>No projects found</strong>Try another title or genre.</div>');
   bindCommon();
-  $("#novel-search").addEventListener("input",event=>{novelSearch=event.target.value;renderNovels();const input=$("#novel-search");input.focus();input.setSelectionRange(input.value.length,input.value.length);});
+  $("#novel-search").addEventListener("input", event => {
+    novelSearch = event.target.value;
+    renderNovels();
+    const input = $("#novel-search");
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+}
+
+function renderUniverses() {
+  const universes = dashboard.universes || [];
+  const cards = universes.map(universe => {
+    const linked = (universe.linkedProjects || []).map(project =>
+      '<button class="universe-project-link" type="button" data-open-novel="' + esc(project.projectId) + '">' + esc(project.title) + '</button>'
+    ).join("");
+    const path = universe.path ? universe.path + "/README.md" : "";
+    return '<article class="panel universe-card"><div class="universe-card-top"><div><div class="heading-kicker">' + esc(universe.type || "UNIVERSE") + '</div><h3>' + esc(universe.name) + '</h3><p>' + pill("Version " + universe.version, "blue") + ' ' + pill(universe.status || "reference library", universe.status === "reference-library" ? "green" : "amber") + '</p></div>' +
+      '<div class="universe-mark">✦</div></div><p class="muted">' + esc(universe.canonAuthority || "Shared reference material; project canon remains separately governed.") + '</p>' +
+      '<div class="universe-linked"><strong>Linked projects</strong>' + (linked || '<span class="muted">No registered projects reference this universe.</span>') + '</div>' +
+      (path ? '<button class="button secondary small" type="button" data-universe-read="' + esc(path) + '">Read universe guide</button>' : '') +
+      (universe.characterSource ? '<div class="universe-source-note">Shared character source is registered.</div>' : '<div class="universe-source-note">Character and lore source not yet imported.</div>') +
+      '</article>';
+  }).join("");
+  $("#view-content").innerHTML = heading("REFERENCE LIBRARY", "Shared Universes", "Version-pinned franchise reference libraries. Updating a universe never silently changes a project's adopted version.", '<button class="button secondary" data-goto="novels">All projects</button>') +
+    (cards ? '<div class="universe-grid">' + cards + '</div>' : '<div class="panel empty-state">No shared universes are registered.</div>');
+  bindCommon();
+  document.querySelectorAll("[data-universe-read]").forEach(button => button.addEventListener("click", () => openNovelDocument(button.dataset.universeRead)));
 }
 
 function renderChapters() {
@@ -394,7 +466,7 @@ function renderPipeline() {
     else if (novel.folder === "wolf-sovereign") column = "review";
     byColumn[column].push(novel);
   });
-  const columnHtml = columns.map((column) => '<section class="pipeline-column"><div class="column-head"><span>' + column.title + '</span><span class="column-count">' + byColumn[column.key].length + '</span></div>' + (byColumn[column.key].length ? byColumn[column.key].map((novel) => '<article class="pipeline-card"><h4>' + esc(novel.title) + '</h4><p>' + esc(manuscriptLabel(novel)) + '</p><div class="pipeline-card-foot"><span>' + novel.chapterCount + ' chapters</span><button class="text-link" data-open-novel="' + esc(novel.folder) + '">Open →</button></div></article>').join("") : '<div class="empty-state">No novels currently recorded.</div>') + '</section>').join("");
+  const columnHtml = columns.map((column) => '<section class="pipeline-column"><div class="column-head"><span>' + column.title + '</span><span class="column-count">' + byColumn[column.key].length + '</span></div>' + (byColumn[column.key].length ? byColumn[column.key].map((novel) => '<article class="pipeline-card"><h4>' + esc(novel.title) + '</h4><p>' + esc(manuscriptLabel(novel)) + '</p><div class="pipeline-card-foot"><span>' + novel.chapterCount + ' chapter files</span><button class="text-link" data-open-novel="' + esc(novel.folder) + '">Open →</button></div></article>').join("") : '<div class="empty-state">No novels currently recorded.</div>') + '</section>').join("");
   $("#view-content").innerHTML = heading("WORKFLOW", "Release pipeline", "A portfolio-level view of project position. Stages are deliberately conservative and do not imply publication approval.", '<button class="button secondary" data-goto="chapters">Review chapters</button>') + '<div class="pipeline-board">' + columnHtml + '</div><div class="panel" style="margin-top:15px"><div class="panel-head"><div><h3>Release governance</h3><p>Five separate facts are tracked independently</p></div></div><div class="panel-body"><div class="detail-grid"><div><strong style="font-size:10px">1. Manuscript presence</strong><p class="muted" style="font-size:9px">A chapter file exists in GitHub.</p></div><div><strong style="font-size:10px">2. Editorial gate</strong><p class="muted" style="font-size:9px">A specific version passed a review.</p></div><div><strong style="font-size:10px">3. Author approval</strong><p class="muted" style="font-size:9px">You accepted that exact text.</p></div><div><strong style="font-size:10px">4. Canon promotion</strong><p class="muted" style="font-size:9px">The approved text is the authoritative manuscript.</p></div><div><strong style="font-size:10px">5. External publication</strong><p class="muted" style="font-size:9px">A WebNovel release is verified or manually recorded.</p></div></div></div></div>';
   bindCommon();
 }
@@ -506,20 +578,53 @@ function bindCommon() {
   document.querySelectorAll("[data-goto]").forEach(button=>button.addEventListener("click",()=>navigate(button.dataset.goto)));
   document.querySelectorAll("[data-open-novel]").forEach(button=>button.addEventListener("click",()=>openNovel(button.dataset.openNovel)));
 }
-function openNovel(slug,tab="about"){selectedNovelSlug=slug;selectedNovelTab=tab;navigate("novel-detail");}
+function openNovel(identifier,tab="about"){const novel=dashboard.novels.find(item=>item.projectId===identifier||item.folder===identifier);selectedNovelSlug=novel?novel.folder:identifier;selectedNovelTab=tab;navigate("novel-detail");}
 function isChapterApproved(novel,chapter){const r=getChapterState(novel.folder,chapter.number);return r.approval?r.approval==="approved":chapter.evidence.approval==="Approved";}
+function renderCharacterWorkspace(novel) {
+ const linked=(novel.universes||[]).map(ref=>{
+  const universe=(dashboard.universes||[]).find(item=>item.universeId===ref.universeId);
+  const source=universe&&universe.characterSource;
+  const sourcePath=typeof source==="string"?source:(source&&source.path)||"";
+  return '<div class="universe-reference-row"><div><strong>'+esc(universe?universe.name:ref.universeId)+'</strong><small>Version '+esc(ref.version)+' · shared franchise source</small></div>'+
+   (sourcePath?'<button class="button secondary small" data-read-document="'+esc(sourcePath)+'">Open shared character index</button>':'<span class="pill amber">Source not imported</span>')+'</div>';
+ }).join("");
+ return '<div class="character-workspace"><section class="panel"><div class="panel-head"><div><h3>Shared franchise character sources</h3><p>One authoritative source per franchise; project adaptations do not duplicate shared canon.</p></div></div><div class="panel-body">'+
+  (linked||'<p class="muted">This original project has no shared franchise character source. Its characters remain project-owned.</p>')+
+  '</div></section><section class="panel resource-panel"><div class="panel-head"><div><h3>Project-owned characters and adaptations</h3><p>Local adaptations, alternate-universe decisions and original characters remain in this project.</p></div></div>'+renderResourceList(novel,"characters")+'</section></div>';
+}
+
+function renderUniverseReferences(novel) {
+ const linked=(novel.universes||[]).map(ref=>{
+  const universe=(dashboard.universes||[]).find(item=>item.universeId===ref.universeId);
+  const current=universe&&universe.version;
+  const versionState=current&&current!==ref.version?"A newer library version exists; this project remains pinned.":"Pinned version is current.";
+  const readme=universe&&universe.path?universe.path+"/README.md":"";
+  const source=universe&&universe.characterSource;
+  const sourcePath=typeof source==="string"?source:(source&&source.path)||"";
+  return '<div class="universe-reference-row"><div><strong>'+esc(universe?universe.name:ref.universeId)+'</strong><small>Project pin: '+esc(ref.version)+' · '+esc(ref.relationship||"reference")+'</small><small>'+esc(versionState)+'</small></div><div class="table-actions">'+
+   (readme?'<button class="button secondary small" data-read-document="'+esc(readme)+'">Read guide</button>':'')+
+   (sourcePath?'<button class="button secondary small" data-read-document="'+esc(sourcePath)+'">Character source</button>':'')+
+   '</div></div>';
+ }).join("");
+ return '<section class="panel"><div class="panel-head"><div><h3>Universe pins</h3><p>Project-level version selection. Shared updates require impact review and explicit adoption.</p></div></div><div class="panel-body">'+
+  (linked||'<p class="muted">This project is self-contained and does not depend on a shared franchise universe.</p>')+
+  '<p class="muted small-copy">Original characters remain project-owned. Project-specific franchise adaptations and deviations belong in the project adaptation layer. Conflicts are recorded for author resolution; they are never reconciled automatically.</p></div></section>';
+}
+
 function renderNovelDetail(){
- const novel=dashboard.novels.find(n=>n.folder===selectedNovelSlug);if(!novel){navigate("novels");return;}
- const tabs=[["about","About"],["chapters","Table of Contents"],["storybook","Story Book"],["characters","Characters"],["worldbuilding","Worldbuilding"],["outlines","Outlines"],["publishing","Publishing"]];
+ const novel=dashboard.novels.find(n=>n.projectId===selectedNovelSlug||n.folder===selectedNovelSlug);if(!novel){navigate("novels");return;}
+ const tabs=[["about","About"],["chapters","Chapters"],["storybook","Story Book"],["characters","Characters"],["worldbuilding","Worldbuilding"],["outlines","Outlines"],["universe-references","Universe References"],["publishing","Publishing"]];
  const tabbar=tabs.map(([k,v])=>'<button class="novel-tab '+(selectedNovelTab===k?"active":"")+'" data-novel-tab="'+k+'">'+v+'</button>').join("");
  const approved=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length,released=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
  let body="";
  if(selectedNovelTab==="about"){
- body='<div class="novel-about-grid"><section class="panel novel-about-main"><div class="novel-about-cover">'+novelCover(novel,true)+'</div><div><div class="heading-kicker">NOVEL OVERVIEW</div><h2>'+esc(novel.title)+'</h2><p class="novel-genre">'+esc(novel.genre)+'</p><p class="about-description">'+esc(novel.description||"No synopsis is recorded in the novel index. Open the novel brief below for the source description.")+'</p><div class="about-chips">'+pill(novel.status,statusTone(novel.status))+' '+pill(novel.chapterCount+" chapters","blue")+'</div></div></section><section class="panel"><div class="panel-head"><div><h3>Production snapshot</h3><p>Manuscript and release records</p></div></div><div class="panel-body"><div class="novel-metrics"><div><strong>'+novel.chapterCount+'</strong><small>Chapters</small></div><div><strong>'+approved+'</strong><small>Approved</small></div><div><strong>'+released+'</strong><small>Released</small></div></div><p class="muted small-copy">'+esc(manuscriptLabel(novel))+'</p><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">Open GitHub ↗</a></div></section></div><section class="panel resource-panel"><div class="panel-head"><div><h3>Novel documents</h3><p>Source files stored in my-novels</p></div></div>'+renderResourceList(novel,"about")+'</section>';
+ body='<div class="novel-about-grid"><section class="panel novel-about-main"><div class="novel-about-cover">'+novelCover(novel,true)+'</div><div><div class="heading-kicker">NOVEL OVERVIEW</div><h2>'+esc(novel.title)+'</h2><p class="novel-genre">'+esc(novel.genre)+'</p><p class="about-description">'+esc(novel.description||"No synopsis is recorded in the novel index. Open the novel brief below for the source description.")+'</p><div class="about-chips">'+pill(novel.status,statusTone(novel.status))+' '+pill(novel.chapterCount+" chapter files","blue")+'</div></div></section><section class="panel"><div class="panel-head"><div><h3>Production snapshot</h3><p>Manuscript and release records</p></div></div><div class="panel-body"><div class="novel-metrics"><div><strong>'+novel.chapterCount+'</strong><small>Chapters</small></div><div><strong>'+approved+'</strong><small>Approved</small></div><div><strong>'+released+'</strong><small>Released</small></div></div><p class="muted small-copy">'+esc(manuscriptLabel(novel))+'</p><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">Open GitHub ↗</a></div></section></div><section class="panel resource-panel"><div class="panel-head"><div><h3>Novel documents</h3><p>Source files stored in my-novels</p></div></div>'+renderResourceList(novel,"about")+'</section>';
  }else if(selectedNovelTab==="chapters"){body=renderNovelChapters(novel);}
+ else if(selectedNovelTab==="characters"){body=renderCharacterWorkspace(novel);}
+ else if(selectedNovelTab==="universe-references"){body=renderUniverseReferences(novel);}
  else if(selectedNovelTab==="publishing"){const c=novelState(novel.folder).contract||{};body='<section class="panel"><div class="panel-head"><div><h3>Publishing & contract</h3><p>Manual WebNovel tracking</p></div><button class="button secondary small" data-edit-contract="'+esc(novel.folder)+'">Edit contract</button></div><div class="panel-body"><div class="detail-grid"><div><small class="muted">Contract status</small><p>'+pill(c.status||"Not recorded",c.status==="Contracted"?"green":"gray")+'</p></div><div><small class="muted">Published chapters</small><p><strong>'+released+' / '+novel.chapterCount+'</strong></p></div><div><small class="muted">Listing</small><p>'+(c.webNovelUrl?'<a class="text-link" target="_blank" rel="noopener noreferrer" href="'+esc(c.webNovelUrl)+'">Open listing ↗</a>':"Not linked")+'</p></div><div><small class="muted">Decision date</small><p>'+esc(c.decisionDate||"Not recorded")+'</p></div></div></div></section><section class="panel resource-panel"><div class="panel-head"><div><h3>Release documents</h3></div></div>'+renderResourceList(novel,"publishing")+'</section>';}
  else{body='<section class="panel resource-panel"><div class="panel-head"><div><h3>'+esc(tabs.find(t=>t[0]===selectedNovelTab)[1])+'</h3><p>Active source documents; archived and research-only files are excluded.</p></div></div>'+renderResourceList(novel,selectedNovelTab)+'</section>';}
- $("#view-content").innerHTML='<div class="novel-detail-top"><button class="back-link" data-back-library>← All novels</button><div class="novel-detail-heading"><div><div class="heading-kicker">NOVEL WORKSPACE</div><h1>'+esc(novel.title)+'</h1><p>'+esc(novel.genre)+'</p></div><div class="novel-workspace-actions"><a class="button secondary small" href="/api/novel-zip?novel='+encodeURIComponent(novel.folder)+'">↓ Download ZIP</a><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div></div><nav class="novel-tabs">'+tabbar+'</nav><div class="novel-tab-content">'+body+'</div>';
+ $("#view-content").innerHTML='<div class="novel-detail-top"><button class="back-link" data-back-library>← All novels</button><div class="novel-detail-heading"><div><div class="heading-kicker">NOVEL WORKSPACE</div><h1>'+esc(novel.title)+'</h1><p>'+esc(novel.genre)+'</p></div><div class="novel-workspace-actions"><a class="button secondary small" href="/api/novel-zip?projectId='+encodeURIComponent(novel.projectId||novel.folder)+'">↓ Download ZIP</a><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div></div><nav class="novel-tabs">'+tabbar+'</nav><div class="novel-tab-content">'+body+'</div>';
  $("#page-title").textContent=novel.title;
  document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;renderNovelDetail();}));
  document.querySelector("[data-back-library]").addEventListener("click",()=>navigate("novels"));
@@ -534,7 +639,7 @@ function renderNovelChapters(novel){
  return '<article class="toc-row"><button class="toc-chapter-open" data-read-chapter="'+ch.number+'"><span class="toc-number">CHAPTER '+String(ch.number).padStart(3,"0")+'</span><strong>'+esc(ch.title)+'</strong><small>Read chapter →</small></button><div class="toc-statuses"><button class="status-toggle '+(approved?"is-on approved":"")+'" data-chapter-approval data-number="'+ch.number+'" aria-pressed="'+approved+'"><span class="status-indicator">'+(approved?"✓":"")+'</span>Approved</button><button class="status-toggle '+(scheduled?"is-on scheduled":"")+'" data-chapter-scheduled data-number="'+ch.number+'" aria-pressed="'+scheduled+'"><span class="status-indicator">'+(scheduled?"✓":"")+'</span>Scheduled</button><button class="status-toggle '+(released?"is-on released":"")+'" data-chapter-release data-number="'+ch.number+'" aria-pressed="'+released+'"><span class="status-indicator">'+(released?"✓":"")+'</span>Released</button></div></article>';
  }).join("");
  const approvedCount=novel.chapters.filter(ch=>isChapterApproved(novel,ch)).length,scheduledCount=novel.chapters.filter(ch=>{const r=getChapterState(novel.folder,ch.number);return r.scheduled===true||(r.scheduled!==false&&r.publicationStatus==="scheduled");}).length,releasedCount=novel.chapters.filter(ch=>getChapterState(novel.folder,ch.number).publicationStatus==="published").length;
- return '<section class="panel toc-panel"><div class="toc-summary"><div><h3>Table of Contents</h3><p>'+novel.chapterCount+' chapters · select a title to read</p></div><div class="toc-counts"><span>'+novel.chapterCount+' total</span><span>'+approvedCount+' approved</span><span>'+scheduledCount+' scheduled</span><span>'+releasedCount+' released</span></div></div><div class="toc-list">'+(rows||'<div class="empty-state">No chapter files found.</div>')+'</div><div class="toc-footnote">Approval, scheduling and release are independent flags. Existing records are retained; unchecked means no flag is recorded.</div></section>';
+ return '<section class="panel toc-panel"><div class="toc-summary"><div><h3>Table of Contents</h3><p>'+novel.chapterCount+' chapters · select a title to read</p></div><div class="toc-counts"><span>'+novel.chapterCount+' files present</span><span>'+approvedCount+' approved</span><span>'+scheduledCount+' scheduled</span><span>'+releasedCount+' released</span></div></div><div class="toc-list">'+(rows||'<div class="empty-state">No chapter files found.</div>')+'</div><div class="toc-footnote">Approval, scheduling and release are independent flags. Existing records are retained; unchecked means no flag is recorded.</div></section>';
 }
 function renderResourceList(novel,category){
  const docs=(novel.documents||[]).filter(d=>d.category===category);
@@ -567,7 +672,9 @@ function addActivity(action, detail) {
 async function saveState() {
   releaseState.updatedAt = new Date().toISOString();
   localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
-  if (!currentToken) { toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return Promise.resolve(); }
+  if (!currentToken) {
+    releaseStateSource = "browser";
+    setSyncLabel("Browser copy · not synced", "amber"); toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return Promise.resolve(); }
   const snapshot = structuredClone(releaseState);
   saveQueue = saveQueue.then(async () => {
     await request("/api/state", { method: "PUT", body: JSON.stringify({ state: snapshot }) });
