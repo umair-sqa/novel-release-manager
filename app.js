@@ -6,6 +6,7 @@ const APP_REPO = "novel-release-manager";
 const DEFAULT_STATE = { version: 1, novels: {}, activity: [] };
 let dashboard = null;
 let releaseState = structuredClone(DEFAULT_STATE);
+let releaseStateSource = "default";
 let currentView = "novels";
 let selectedNovelSlug = "";
 let selectedNovelTab = "about";
@@ -108,15 +109,32 @@ async function loadDashboard(manual) {
     dashboard = await request("/api/dashboard");
     try {
       const result = await request("/api/state");
-      releaseState = result.state || structuredClone(DEFAULT_STATE);
-      localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+      const hydration = window.NRMReleaseState.hydrate({
+        persisted: result.persisted === true,
+        state: result.state,
+        cachedRaw: localStorage.getItem("nrm_release_state")
+      });
+      releaseState = hydration.state;
+      releaseStateSource = hydration.source;
+      if (hydration.writeCache) localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
+      if (manual && hydration.warning) toast(hydration.warning);
     } catch (error) {
-      const cached = localStorage.getItem("nrm_release_state");
-      releaseState = cached ? JSON.parse(cached) : structuredClone(DEFAULT_STATE);
-      if (manual) toast("GitHub data refreshed. Release records are using this browser's local copy: " + error.message);
+      const hydration = window.NRMReleaseState.hydrate({
+        persisted: false,
+        cachedRaw: localStorage.getItem("nrm_release_state")
+      });
+      releaseState = hydration.state;
+      releaseStateSource = hydration.source;
+      if (manual) toast("GitHub release-state sync was unavailable. " + (hydration.warning || error.message));
     }
     $("#nav-novel-count").textContent = dashboard.novels.length;
-    setSyncLabel("Synced " + new Date(dashboard.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "green");
+    if (releaseStateSource === "github") {
+      setSyncLabel("Synced " + new Date(dashboard.syncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "green");
+    } else if (releaseStateSource === "browser") {
+      setSyncLabel("Browser copy · not synced", "amber");
+    } else {
+      setSyncLabel("No saved GitHub state", "amber");
+    }
     updateNotice();
     renderView();
     if (manual) toast("GitHub repository synchronized.");
@@ -654,7 +672,9 @@ function addActivity(action, detail) {
 async function saveState() {
   releaseState.updatedAt = new Date().toISOString();
   localStorage.setItem("nrm_release_state", JSON.stringify(releaseState));
-  if (!currentToken) { toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return Promise.resolve(); }
+  if (!currentToken) {
+    releaseStateSource = "browser";
+    setSyncLabel("Browser copy · not synced", "amber"); toast("Saved in this browser. Connect GitHub in Settings to sync across devices."); return Promise.resolve(); }
   const snapshot = structuredClone(releaseState);
   saveQueue = saveQueue.then(async () => {
     await request("/api/state", { method: "PUT", body: JSON.stringify({ state: snapshot }) });
