@@ -10,6 +10,8 @@ let releaseStateSource = "default";
 let currentView = "novels";
 let selectedNovelSlug = "";
 let selectedNovelTab = "about";
+let selectedUniverseId = "";
+let selectedUniverseTab = "overview";
 let novelSearch = "";
 let chapterPage = 1;
 let chapterSearch = "";
@@ -158,13 +160,13 @@ function navigate(view) {
   currentView = view;
   chapterPage = 1;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
-  const labels = { overview: "All projects", novels: "All projects", fanfiction: "Fanfiction", originals: "Original novels", universes: "Shared universes", "novel-detail": "Project workspace", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
+  const labels = { overview: "All projects", novels: "All projects", fanfiction: "Fanfiction", originals: "Original novels", universes: "Shared universes", "universe-detail": "Universe workspace", "novel-detail": "Project workspace", chapters: "Chapter manager", pipeline: "Release pipeline", webnovel: "WebNovel tracker", contracts: "Contract management", reboots: "Reboot projects", calendar: "Release calendar", github: "GitHub sources", activity: "Activity log", settings: "Settings" };
   $("#page-title").textContent = labels[view] || "Overview";
   renderView();
 }
 function renderView() {
   if (!dashboard) return;
-  const views = { overview: renderNovels, novels: renderNovels, fanfiction: renderNovels, originals: renderNovels, universes: renderUniverses, "novel-detail": renderNovelDetail, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
+  const views = { overview: renderNovels, novels: renderNovels, fanfiction: renderNovels, originals: renderNovels, universes: renderUniverses, "universe-detail": renderUniverseDetail, "novel-detail": renderNovelDetail, chapters: renderChapters, pipeline: renderPipeline, webnovel: renderWebNovel, contracts: renderContracts, reboots: renderReboots, calendar: renderCalendar, github: renderGithub, activity: renderActivity, settings: renderSettings };
   (views[currentView] || renderOverview)();
 }
 function heading(kicker, title, description, actions) {
@@ -282,20 +284,69 @@ function renderUniverses() {
   const universes = dashboard.universes || [];
   const cards = universes.map(universe => {
     const linked = (universe.linkedProjects || []).map(project =>
-      '<button class="universe-project-link" type="button" data-open-novel="' + esc(project.projectId) + '">' + esc(project.title) + '</button>'
+      '<span class="universe-project-link">' + esc(project.title) + '</span>'
     ).join("");
-    const path = universe.path ? universe.path + "/README.md" : "";
-    return '<article class="panel universe-card"><div class="universe-card-top"><div><div class="heading-kicker">' + esc(universe.type || "UNIVERSE") + '</div><h3>' + esc(universe.name) + '</h3><p>' + pill("Version " + universe.version, "blue") + ' ' + pill(universe.status || "reference library", universe.status === "reference-library" ? "green" : "amber") + '</p></div>' +
+    return '<button class="universe-library-card" type="button" data-open-universe="' + esc(universe.universeId) + '">' +
+      '<div class="universe-card-top"><div><div class="heading-kicker">' + esc(universe.type || "UNIVERSE") + '</div><h3>' + esc(universe.name) + '</h3><p>' + pill("Version " + universe.version, "blue") + ' ' + pill(universe.status || "reference library", universe.status === "reference-library" ? "green" : "amber") + '</p></div>' +
       '<div class="universe-mark">✦</div></div><p class="muted">' + esc(universe.canonAuthority || "Shared reference material; project canon remains separately governed.") + '</p>' +
+      '<div class="universe-card-footer"><span>' + Number(universe.documentCount || 0) + ' reference documents</span><span>' + (universe.linkedProjects || []).length + ' linked projects</span></div>' +
       '<div class="universe-linked"><strong>Linked projects</strong>' + (linked || '<span class="muted">No registered projects reference this universe.</span>') + '</div>' +
-      (path ? '<button class="button secondary small" type="button" data-universe-read="' + esc(path) + '">Read universe guide</button>' : '') +
-      (universe.characterSource ? '<div class="universe-source-note">Shared character source is registered.</div>' : '<div class="universe-source-note">Character and lore source not yet imported.</div>') +
-      '</article>';
+      '<span class="universe-open-label">Open universe workspace →</span></button>';
   }).join("");
-  $("#view-content").innerHTML = heading("REFERENCE LIBRARY", "Shared Universes", "Version-pinned franchise reference libraries. Updating a universe never silently changes a project's adopted version.", '<button class="button secondary" data-goto="novels">All projects</button>') +
+  $("#view-content").innerHTML = heading("REFERENCE LIBRARY", "Shared Universes", "Explore franchise knowledge, characters, timelines, settings and source audits. Projects remain pinned to explicitly adopted universe versions.", '<button class="button secondary" data-goto="novels">All projects</button>') +
     (cards ? '<div class="universe-grid">' + cards + '</div>' : '<div class="panel empty-state">No shared universes are registered.</div>');
   bindCommon();
-  document.querySelectorAll("[data-universe-read]").forEach(button => button.addEventListener("click", () => openNovelDocument(button.dataset.universeRead)));
+  document.querySelectorAll("[data-open-universe]").forEach(button => button.addEventListener("click", () => openUniverse(button.dataset.openUniverse)));
+}
+
+const universeTabs = [
+  ["overview", "Overview"], ["characters", "Characters"], ["chronology", "Chronology"],
+  ["geography", "Geography"], ["society", "Society & Clans"], ["systems", "Systems & Abilities"],
+  ["relationships", "Relationships"], ["media", "Media"], ["terminology", "Terminology"],
+  ["sources", "Sources & Audits"], ["reference", "Other References"], ["all", "All Documents"]
+];
+function openUniverse(identifier, tab = "overview") {
+  selectedUniverseId = identifier;
+  selectedUniverseTab = tab;
+  navigate("universe-detail");
+}
+function renderUniverseDetail() {
+  const universe = (dashboard.universes || []).find(item => item.universeId === selectedUniverseId);
+  if (!universe) { navigate("universes"); return; }
+  const docs = universe.documents || [];
+  const groups = docs.reduce((acc, doc) => { (acc[doc.category] ||= []).push(doc); return acc; }, {});
+  const activeDocs = selectedUniverseTab === "all" ? docs :
+    selectedUniverseTab === "overview" ? (groups.overview || []) :
+    (groups[selectedUniverseTab] || []);
+  const docRows = activeDocs.map(doc =>
+    '<button class="resource-row-button" type="button" data-universe-document="' + esc(doc.path) + '">' +
+    '<span class="resource-file">MD</span><span><strong>' + esc(doc.title) + '</strong><small>' + esc(doc.relativePath || doc.path) + '</small></span><span class="resource-open">Read →</span></button>'
+  ).join("");
+  const tabbar = universeTabs.map(([key, label]) =>
+    '<button class="novel-tab ' + (selectedUniverseTab === key ? "active" : "") + '" data-universe-tab="' + key + '">' + label + '</button>'
+  ).join("");
+  let body = "";
+  if (selectedUniverseTab === "overview") {
+    const coverage = universe.coverage && typeof universe.coverage === "object"
+      ? Object.entries(universe.coverage).map(([key, value]) => '<div class="universe-info-item"><small>' + esc(titleCase(key)) + '</small><p>' + esc(Array.isArray(value) ? value.join(" · ") : typeof value === "string" ? value : JSON.stringify(value)) + '</p></div>').join("")
+      : "";
+    const policy = universe.canonPolicy && typeof universe.canonPolicy === "object"
+      ? Object.entries(universe.canonPolicy).map(([key, value]) => '<div class="universe-info-item"><small>' + esc(titleCase(key)) + '</small><p>' + esc(Array.isArray(value) ? value.join(" · ") : String(value)) + '</p></div>').join("")
+      : "";
+    body = '<div class="novel-about-grid"><section class="panel novel-about-main"><div class="universe-overview-mark">✦</div><div><div class="heading-kicker">SHARED UNIVERSE</div><h2>' + esc(universe.name) + '</h2><p class="novel-genre">' + esc(universe.type || "Reference library") + ' · Version ' + esc(universe.version || "Unversioned") + '</p><p class="about-description">' + esc(universe.canonAuthority || "Shared reference layer. Project-specific canon remains project-owned.") + '</p><div class="about-chips">' + pill(universe.status || "Status not recorded", "blue") + ' ' + pill(docs.length + " reference documents", "gray") + '</div></div></section><section class="panel"><div class="panel-head"><div><h3>Library snapshot</h3><p>Repository-backed reference inventory</p></div></div><div class="panel-body"><div class="novel-metrics"><div><strong>' + docs.length + '</strong><small>Documents</small></div><div><strong>' + (universe.linkedProjects || []).length + '</strong><small>Linked projects</small></div><div><strong>' + esc(universe.version || "—") + '</strong><small>Library version</small></div></div><p class="small-copy muted">Last reviewed: ' + esc(universe.lastReviewed || "Not recorded") + '</p><a class="text-link" href="https://github.com/umair-sqa/my-novels/tree/main/' + esc(universe.path || "") + '" target="_blank" rel="noopener noreferrer">Open GitHub library ↗</a></div></section></div>' +
+      (coverage ? '<section class="panel"><div class="panel-head"><div><h3>Coverage</h3><p>Declared scope and completeness</p></div></div><div class="panel-body universe-info-grid">' + coverage + '</div></section>' : '') +
+      (policy ? '<section class="panel"><div class="panel-head"><div><h3>Canon & governance</h3><p>Authority boundaries and source policy</p></div></div><div class="panel-body universe-info-grid">' + policy + '</div></section>' : '') +
+      '<section class="panel resource-panel"><div class="panel-head"><div><h3>Overview documents</h3><p>Readme, canon baseline and introductory material</p></div></div><div class="resource-list">' + (docRows || '<div class="empty-state">No overview documents are registered.</div>') + '</div></section>' +
+      '<section class="panel"><div class="panel-head"><div><h3>Projects using this universe</h3><p>Project references are pinned to a specific version.</p></div></div><div class="panel-body">' + ((universe.linkedProjects || []).map(project => '<button class="universe-project-link" type="button" data-open-novel="' + esc(project.projectId) + '">' + esc(project.title) + ' →</button>').join(" · ") || '<span class="muted">No projects currently reference this universe.</span>') + '</div></section>';
+  } else {
+    body = '<section class="panel resource-panel"><div class="panel-head"><div><h3>' + esc(universeTabs.find(tab => tab[0] === selectedUniverseTab)[1]) + '</h3><p>' + activeDocs.length + ' source documents in this section. Content is read directly from the repository.</p></div></div><div class="resource-list">' + (docRows || '<div class="empty-state"><strong>No documents in this section</strong>This universe does not currently contain registered material for this category.</div>') + '</div></section>';
+  }
+  $("#view-content").innerHTML = '<div class="novel-detail-top"><button class="back-link" data-back-universes>← Shared universes</button><div class="novel-detail-heading"><div><div class="heading-kicker">UNIVERSE WORKSPACE</div><h1>' + esc(universe.name) + '</h1><p>' + esc(universe.type || "Reference library") + ' · Version ' + esc(universe.version || "Unversioned") + ' · ' + docs.length + ' documents</p></div><div class="novel-workspace-actions"><a class="text-link" href="https://github.com/umair-sqa/my-novels/tree/main/' + esc(universe.path || "") + '" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div></div><nav class="novel-tabs">' + tabbar + '</nav><div class="novel-tab-content">' + body + '</div>';
+  $("#page-title").textContent = universe.name;
+  document.querySelector("[data-back-universes]").addEventListener("click", () => navigate("universes"));
+  document.querySelectorAll("[data-universe-tab]").forEach(button => button.addEventListener("click", () => { selectedUniverseTab = button.dataset.universeTab; renderUniverseDetail(); }));
+  document.querySelectorAll("[data-universe-document]").forEach(button => button.addEventListener("click", () => openNovelDocument(button.dataset.universeDocument)));
+  bindCommon();
 }
 
 function renderChapters() {
@@ -648,7 +699,7 @@ function renderResourceList(novel,category){
 }
 async function openNovelDocument(path){
  document.querySelector("#modal-backdrop .modal").classList.remove("reader-modal");$("#modal-foot").style.display="none";
- $("#modal-title").textContent=path.split("/").pop().replace(/\.md$/i,"").replace(/[-_]/g," ");$("#modal-eyebrow").textContent=selectedNovelSlug.toUpperCase()+" · SOURCE DOCUMENT";
+ $("#modal-title").textContent=path.split("/").pop().replace(/\.md$/i,"").replace(/[-_]/g," ");$("#modal-eyebrow").textContent=(path.startsWith("00-SHARED-UNIVERSES/")?"SHARED UNIVERSE":"PROJECT") + " · SOURCE DOCUMENT";
  $("#modal-content").innerHTML='<div class="reader-loading"><div class="spinner"></div><span>Loading source document…</span></div>';$("#modal-backdrop").classList.remove("hidden");
  try{const d=await request("/api/document?path="+encodeURIComponent(path));$("#modal-content").innerHTML='<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">GITHUB · MAIN</span><span>'+d.content.trim().split(/\s+/).length.toLocaleString()+' words</span></div><a class="text-link" href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></div><article class="reader-body">'+renderMarkdown(d.content)+'</article>';}
  catch(e){$("#modal-content").innerHTML='<div class="reader-error"><strong>Could not load document</strong><p>'+esc(e.message)+'</p></div>';}
