@@ -38,6 +38,21 @@ function inferEvidence(slug, number) {
   return { gate: "Not specified", approval: "Not recorded", note: "No chapter-specific approval evidence was found in the release register." };
 }
 
+function universeDocumentCategory(relative) {
+  const name = String(relative || "").split("/").pop().toLowerCase();
+  if (/character|cast|directory/.test(name)) return "characters";
+  if (/chronolog|timeline|history|arc/.test(name)) return "chronology";
+  if (/geograph|nation|map|location|world.build/.test(name)) return "geography";
+  if (/society|organization|clan|bloodline|politic|culture/.test(name)) return "society";
+  if (/chakra|technique|ability|mechanic|power|beast|summon|magic/.test(name)) return "systems";
+  if (/relationship|dialogue|voice/.test(name)) return "relationships";
+  if (/anime|film|novel|media|manga|game|ova/.test(name)) return "media";
+  if (/glossary|terminology|dictionary/.test(name)) return "terminology";
+  if (/source|audit|verification|gap|intake|evidence|claim/.test(name)) return "sources";
+  if (/overview|canon|readme/.test(name)) return "overview";
+  return "reference";
+}
+
 function safeRawUrl(path) {
   return "https://raw.githubusercontent.com/" + OWNER + "/" + NOVELS_REPO + "/main/" +
     path.split("/").map(encodeURIComponent).join("/");
@@ -124,11 +139,32 @@ module.exports = async function handler(req, res) {
         universes: row.universes || []
       };
     });
-    const universes = (Array.isArray(universeIndex.universes) ? universeIndex.universes : []).map((universe) => ({
-      ...universe,
-      linkedProjects: novels.filter((novel) => novel.universes.some((ref) => ref.universeId === universe.universeId))
-        .map((novel) => ({ projectId: novel.projectId, title: novel.title, folder: novel.folder, storagePath: novel.storagePath }))
-    }));
+    const universeRecords = Array.isArray(universeIndex.universes) ? universeIndex.universes : [];
+    const universes = universeRecords.map((universe) => {
+      const prefix = String(universe.path || "");
+      const documents = files
+        .filter((file) => file.type === "blob" && prefix && file.path.startsWith(prefix + "/") && /\.md$/i.test(file.path))
+        .map((file) => {
+          const relative = file.path.slice(prefix.length + 1);
+          const filename = relative.split("/").pop();
+          return {
+            title: filename.replace(/\.md$/i, "").replace(/^\d+-/, "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+            path: file.path,
+            relativePath: relative,
+            category: universeDocumentCategory(relative),
+            url: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/blob/main/" + file.path.split("/").map(encodeURIComponent).join("/"),
+            size: file.size
+          };
+        })
+        .sort((a, b) => a.path.localeCompare(b.path));
+      return {
+        ...universe,
+        documents,
+        documentCount: documents.length,
+        linkedProjects: novels.filter((novel) => novel.universes.some((ref) => ref.universeId === universe.universeId))
+          .map((novel) => ({ projectId: novel.projectId, title: novel.title, folder: novel.folder, storagePath: novel.storagePath }))
+      };
+    });
     const privateRepos = [
       { name: WRITING_REPO, label: "Writing prompt book" },
       { name: REVIEW_REPO, label: "Review prompt book" }
