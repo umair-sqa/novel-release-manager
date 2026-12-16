@@ -496,8 +496,8 @@ async function openChapterReader(chapter) {
       '<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">' + (chapter.ref ? "DRAFT · " + esc(chapter.ref) : "GITHUB · MAIN") + '</span><span>' + words.toLocaleString() + ' words</span><span>' + Math.max(1, Math.ceil(words / 220)) + ' min read</span></div><a class="text-link" href="' + esc(data.url) + '" target="_blank" rel="noopener noreferrer">Open source ↗</a></div>' +
       '<article class="reader-body">' + renderMarkdown(data.content) + '</article>' +
       '<div class="reader-navigation"><button class="button secondary small" id="reader-previous" ' + (previous ? "" : "disabled") + '>← Previous chapter</button><span>' + String(index + 1) + ' of ' + chapters.length + '</span><button class="button secondary small" id="reader-next" ' + (next ? "" : "disabled") + '>Next chapter →</button></div>';
-    $("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, novel: chapter.novel }); });
-    $("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, novel: chapter.novel }); });
+    $("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, projectId: chapter.projectId, novel: chapter.novel }); });
+    $("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, projectId: chapter.projectId, novel: chapter.novel }); });
   } catch (error) {
     if (!readerChapter || readerChapter.path !== chapter.path) return;
     $("#modal-content").innerHTML = '<div class="reader-error"><strong>Could not load this chapter</strong><p>' + esc(error.message) + '</p><a href="' + esc(chapter.url) + '" target="_blank" rel="noopener noreferrer">Open the chapter on GitHub ↗</a></div>';
@@ -679,7 +679,7 @@ function renderNovelDetail(){
  else{body='<section class="panel resource-panel"><div class="panel-head"><div><h3>'+esc(tabs.find(t=>t[0]===selectedNovelTab)[1])+'</h3><p>Active source documents; archived and research-only files are excluded.</p></div></div>'+renderResourceList(novel,selectedNovelTab)+'</section>';}
  $("#view-content").innerHTML='<div class="novel-detail-top"><button class="back-link" data-back-library>← All novels</button><div class="novel-detail-heading"><div><div class="heading-kicker">NOVEL WORKSPACE</div><h1>'+esc(novel.title)+'</h1><p>'+esc(novel.genre)+'</p></div><div class="novel-workspace-actions"><a class="button secondary small" href="/api/novel-zip?projectId='+encodeURIComponent(novel.projectId||novel.folder)+'">↓ Download ZIP</a><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div></div><nav class="novel-tabs">'+tabbar+'</nav><div class="novel-tab-content">'+body+'</div>';
  $("#page-title").textContent=novel.title;
- document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;renderNovelDetail();}));
+ document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;if(selectedNovelTab==="rewrite-drafts"){loadDashboard(true);}else{renderNovelDetail();}}));
  document.querySelector("[data-back-library]").addEventListener("click",()=>navigate("novels"));
  document.querySelectorAll("[data-read-chapter]").forEach(b=>b.addEventListener("click",()=>{const ch=novel.chapters.find(x=>x.number===Number(b.dataset.readChapter));if(ch)openChapterReader({...ch,novel});}));
  document.querySelectorAll("[data-read-rewrite]").forEach(b=>b.addEventListener("click",()=>{const drafts=novel.rewriteDrafts;if(!drafts)return;const ch=drafts.chapters.find(x=>x.number===Number(b.dataset.readRewrite));if(ch)openChapterReader({...ch,projectId:novel.projectId,novel:{title:"Uchiha Sovereign · Rewrite Drafts",chapters:drafts.chapters}});}));
@@ -698,9 +698,8 @@ function renderRewriteDrafts(novel) {
    '<button class="rewrite-chapter-row" type="button" data-read-rewrite="'+ch.number+'"><span class="toc-number">CHAPTER '+String(ch.number).padStart(3,"0")+'</span><span class="rewrite-chapter-copy"><strong>'+esc(ch.title)+'</strong><small>POV: '+esc(ch.pov)+' · Draft only</small></span><span class="resource-open">Read →</span></button>'
   ).join("")+'</div></section>';
  }).join("");
- const chaptersJson=JSON.stringify(drafts.chapters).replace(/</g,"\\u003c");
  return '<section class="panel rewrite-warning"><div class="panel-body"><div class="rewrite-warning-title"><span class="pill amber">READ-ONLY DRAFTS</span><span class="pill blue">Branch: '+esc(drafts.branch)+'</span></div><h3>Uchiha Sovereign · Rewrite review</h3><p>These chapters are read directly from the rewrite branch. They are not part of the canonical 07-CHAPTERS manuscript and have no approval, release or publication status in this manager.</p><div class="rewrite-counts"><div><strong>'+book1.length+'</strong><small>Book 1 · Chapters 1–55</small></div><div><strong>'+book2.length+'</strong><small>Book 2 · Chapter 56 onward</small></div><div><strong>'+drafts.total+'</strong><small>Live draft files</small></div></div><p class="muted small-copy">Branch head: <code>'+esc(drafts.commit.slice(0,7))+'</code> · Last commit: '+esc(drafts.updatedAt||"Not available")+'</p><button class="button secondary small" id="refresh-rewrite-drafts">Refresh branch inventory</button></div></section>' +
- '<div id="rewrite-draft-books" data-chapters="'+encodeURIComponent(chaptersJson)+'"><h2 class="rewrite-book-heading">Book 1 <span>Chapters 1–55</span></h2>'+(book1.length?groups(book1):'<div class="panel empty-state">No Book 1 draft files found.</div>')+
+ ' <div id="rewrite-draft-books"><h2 class="rewrite-book-heading">Book 1 <span>Chapters 1–55</span></h2>'+(book1.length?groups(book1):'<div class="panel empty-state">No Book 1 draft files found.</div>')+
  '<h2 class="rewrite-book-heading">Book 2 <span>Chapter 56 onward</span></h2>'+(book2.length?groups(book2):'<div class="panel empty-state">No Book 2 draft files found yet.</div>')+'</div>';
 }
 function renderNovelChapters(novel){
