@@ -10,24 +10,45 @@ module.exports = async function handler(req, res) {
   if (!isAuthenticated(req)) return json(res, 401, { error: "Authentication required." });
   const query = req.query || {};
   const ref = String(query.ref || "main");
-  if (ref !== "main") return json(res, 400, { error: "Only the canonical main branch is supported by the chapter reader." });
+  const rewriteBranch = "rewrite/uchiha-sovereign-book1";
+  const rewriteRoot = "01-FANFICTION/naruto-the-world-madara-could-not-control/_pipeline/rewrite/book1/";
 
   try {
     const token = bearerToken(req);
-    const projects = await loadProjectRegistry(token);
-    const resolved = resolveProjectPath(projects, {
-      projectId: query.projectId,
-      path: query.path
-    });
-    if (!/^07-CHAPTERS\/CHAPTER-\d+[^/]*\.md$/i.test(resolved.relativePath)) {
-      return json(res, 400, { error: "Only chapter files from a project's 07-CHAPTERS folder can be read." });
+    let filePath;
+    let projectId;
+    let sourceUrl;
+    let titleFromPath;
+    if (ref === rewriteBranch) {
+      const requested = String(query.path || "");
+      const requestedProject = String(query.projectId || "");
+      const match = requested.match(/^01-FANFICTION\/naruto-the-world-madara-could-not-control\/_pipeline\/rewrite\/book1\/(arc\d{2}-[a-z0-9-]+)\/chapter_(\d{2})\.md$/i);
+      if (requestedProject !== "naruto-the-world-madara-could-not-control" || !match ||
+          !requested.startsWith(rewriteRoot) || Number(match[2]) < 1 || Number(match[2]) > 999) {
+        return json(res, 400, { error: "Only Uchiha Sovereign rewrite chapter files in the designated project folder and branch can be read." });
+      }
+      filePath = requested;
+      projectId = requestedProject;
+      titleFromPath = "Chapter " + Number(match[2]);
+      sourceUrl = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" +
+        filePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(rewriteBranch);
+    } else {
+      if (ref !== "main") return json(res, 400, { error: "This branch is not enabled in the chapter reader." });
+      const projects = await loadProjectRegistry(token);
+      const resolved = resolveProjectPath(projects, {
+        projectId: query.projectId,
+        path: query.path
+      });
+      if (!/^07-CHAPTERS\/CHAPTER-\d+[^/]*\.md$/i.test(resolved.relativePath)) {
+        return json(res, 400, { error: "Only chapter files from a project's 07-CHAPTERS folder can be read." });
+      }
+      filePath = resolved.storagePath;
+      projectId = resolved.project.projectId;
+      titleFromPath = filePath.split("/").pop().replace(/^CHAPTER-\d+-?/i, "").replace(/\.md$/i, "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+      sourceUrl = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" +
+        filePath.split("/").map(encodeURIComponent).join("/") + "?ref=main";
     }
-    const filePath = resolved.storagePath;
-    const safePath = filePath.split("/").map(encodeURIComponent).join("/");
-    const file = await githubFetch(
-      "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" + safePath + "?ref=main",
-      token
-    );
+    const file = await githubFetch(sourceUrl, token);
     if (file.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
       return json(res, 422, { error: "GitHub did not return a readable text chapter." });
     }
@@ -38,13 +59,12 @@ module.exports = async function handler(req, res) {
       return json(res, 422, { error: "This chapter is stored in Git LFS and cannot be read through the GitHub contents API." });
     }
     return json(res, 200, {
-      projectId: resolved.project.projectId,
-      title: file.name.replace(/^CHAPTER-\d+-?/i, "").replace(/\.md$/i, "").replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+      projectId,
+      title: titleFromPath,
       path: filePath,
-      legacyPath: resolved.legacyPath,
       sha: file.sha,
       url: file.html_url,
-      ref: "main",
+      ref,
       bytes,
       content
     });
