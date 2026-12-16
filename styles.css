@@ -112,3 +112,31 @@
 .rewrite-chapter-copy strong{font-size:12px}
 .rewrite-chapter-copy small{font-size:10px;color:var(--muted)}
 @media(max-width:600px){.rewrite-counts{grid-template-columns:1fr}.rewrite-chapter-row{padding:10px;gap:8px}}
+
+/* Independent, addressable chapter reader */
+body.reader-open{overflow:hidden}
+.reader-page{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:#fff;color:#1d2a3e;overflow:hidden}
+.reader-page-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px max(28px,calc((100vw - 1160px)/2));border-bottom:1px solid #e9edf2;background:#fff}
+.reader-page-head .eyebrow{font-size:10px;letter-spacing:.16em;font-weight:800;color:#8792a4;margin-bottom:7px}
+.reader-page-head h1{font:750 21px/1.3 Manrope,sans-serif;letter-spacing:-.035em;margin:0;color:#1d2a3e}
+.reader-page-content{flex:1;min-height:0;overflow:auto;padding:0 28px 34px;background:#fff}
+.reader-page-content .reader-toolbar{max-width:1160px;margin:0 auto}
+.reader-page-content .reader-body{max-width:950px;margin:62px auto 55px;font-size:20px;line-height:1.95}
+.reader-page-content .reader-body h1{font-size:36px}
+.reader-page-content .reader-body h2{font-size:29px}
+.reader-page-content .reader-body h3{font-size:23px}
+.reader-page-content .reader-navigation{max-width:950px}
+.reader-page .reader-loading{min-height:300px}
+:root[data-theme="dark"] .reader-page,:root[data-theme="dark"] .reader-page-head,:root[data-theme="dark"] .reader-page-content{background:#182438;color:var(--ink)}
+:root[data-theme="dark"] .reader-page-head{border-color:var(--line)}
+:root[data-theme="dark"] .reader-page-head h1{color:var(--ink)}
+:root[data-theme="dark"] .reader-page-content .reader-toolbar{background:#182438}
+@media(max-width:720px){
+ .reader-page-head{padding:15px 16px}
+ .reader-page-head h1{font-size:16px}
+ .reader-page-content{padding:0 16px 24px}
+ .reader-page-content .reader-body{font-size:17px;line-height:1.85;margin:34px auto 38px}
+ .reader-page-content .reader-body h1{font-size:27px}
+ .reader-page-content .reader-body h2{font-size:23px}
+ .reader-page-content .reader-body h3{font-size:19px}
+}
