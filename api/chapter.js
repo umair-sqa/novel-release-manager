@@ -4,6 +4,10 @@ const { loadProjectRegistry, resolveProjectPath } = require("../lib/project-reso
 const OWNER = "umair-sqa";
 const REPO = "my-novels";
 const MAX_CHAPTER_BYTES = 1_500_000;
+const REWRITE_BRANCH = "rewrite/uchiha-sovereign-book1";
+const REWRITE_ROOT = "01-FANFICTION/naruto-the-world-madara-could-not-control/_pipeline/rewrite/book1/";
+const RESPONSE_TTL_MS = 5 * 60 * 1000;
+const rewriteChapterCache = new Map();
 
 module.exports = async function handler(req, res) {
   if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
@@ -29,9 +33,19 @@ module.exports = async function handler(req, res) {
       }
       filePath = requested;
       projectId = requestedProject;
+      const commit = String(query.commit || "");
+      if (!/^[a-f0-9]{40}$/i.test(commit)) {
+        return json(res, 400, { error: "A valid rewrite branch commit is required. Refresh the Rewrite drafts inventory." });
+      }
       titleFromPath = "Chapter " + Number(match[2]);
+      const cacheKey = commit + ":" + filePath;
+      const cached = rewriteChapterCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.setHeader("Cache-Control", "private, max-age=300");
+        return json(res, 200, cached.payload);
+      }
       sourceUrl = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" +
-        filePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(rewriteBranch);
+        filePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(commit);
     } else {
       if (ref !== "main") return json(res, 400, { error: "This branch is not enabled in the chapter reader." });
       const projects = await loadProjectRegistry(token);
@@ -58,7 +72,7 @@ module.exports = async function handler(req, res) {
     if (content.startsWith("version https://git-lfs.github.com/spec/v1")) {
       return json(res, 422, { error: "This chapter is stored in Git LFS and cannot be read through the GitHub contents API." });
     }
-    return json(res, 200, {
+    const payload = {
       projectId,
       title: titleFromPath,
       path: filePath,
@@ -67,7 +81,12 @@ module.exports = async function handler(req, res) {
       ref,
       bytes,
       content
-    });
+    };
+    if (ref === REWRITE_BRANCH) {
+      rewriteChapterCache.set(query.commit + ":" + filePath, { payload, expiresAt: Date.now() + RESPONSE_TTL_MS });
+      res.setHeader("Cache-Control", "private, max-age=300");
+    }
+    return json(res, 200, payload);
   } catch (error) {
     return json(res, error.status || 400, { error: error.message || "Unable to read this chapter from GitHub." });
   }
