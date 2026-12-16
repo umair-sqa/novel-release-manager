@@ -84,88 +84,6 @@ module.exports = async function handler(req, res) {
       loadProjectRegistry(token),
       loadUniverseIndex(token).catch(() => ({ schemaVersion: 1, universes: [] }))
     ]);
-    const rewriteBranchName = "rewrite/uchiha-sovereign-book1";
-    const rewriteBranch = branches.find((branch) => branch.name === rewriteBranchName);
-    let rewriteDrafts = null;
-    if (rewriteBranch) {
-      const rewriteRoot = "01-FANFICTION/naruto-the-world-madara-could-not-control/_pipeline/rewrite/book1/";
-      const rewriteTree = await githubFetch(base + "/git/trees/" + rewriteBranch.commit.sha + "?recursive=1", token);
-      if (rewriteTree.truncated || !Array.isArray(rewriteTree.tree)) {
-        throw new Error("GitHub returned an incomplete Uchiha Sovereign rewrite tree. Refresh before reviewing drafts.");
-      }
-      const rewriteFiles = rewriteTree.tree.filter((file) =>
-        file.type === "blob" && file.path.startsWith(rewriteRoot) &&
-        /^arc\d{2}-[a-z0-9-]+\/chapter_\d{2}\.md$/i.test(file.path.slice(rewriteRoot.length))
-      );
-      const readmePath = rewriteRoot + "README.md";
-      const readmeFile = await githubFetch(base + "/contents/" + readmePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(rewriteBranchName), token);
-      const readme = readmeFile && readmeFile.content
-        ? Buffer.from(readmeFile.content.replace(/\s/g, ""), "base64").toString("utf8")
-        : "";
-      const chapterMetadata = new Map();
-      const tick = String.fromCharCode(96);
-      for (const line of readme.split(/\r?\n/)) {
-        const cells = line.split("|").map((cell) => cell.trim());
-        if (cells.length < 5 || !/^\d+$/.test(cells[1] || "")) continue;
-        const number = Number(cells[1]);
-        const relativePath = (cells[4] || "").replaceAll(tick, "").trim().split(/\s+\(/)[0];
-        if (!/^arc\d{2}-[a-z0-9-]+\/chapter_\d{2}\.md$/i.test(relativePath)) continue;
-        chapterMetadata.set(number, { title: cells[2], pov: cells[3], relativePath });
-      }
-      const arcLabels = {
-        "arc01-the-wars-last-night": "Arc 1 · The War's Last Night",
-        "arc02-founding": "Arc 2 · Founding",
-        "arc03-the-lab-children": "Arc 3 · The Lab Children",
-        "arc04-charter-and-crown": "Arc 4 · Charter and Crown",
-        "arc05-the-salt-sale": "Arc 5 · The Salt Sale",
-        "arc06-trial-and-the-border": "Arc 6 · Trial and the Border"
-      };
-      const metadataMissing = rewriteFiles.filter((file) => {
-        const number = Number(file.path.match(/chapter_(\d+)\.md$/i)[1]);
-        return !chapterMetadata.has(number);
-      });
-      const fallbackTitles = await Promise.all(metadataMissing.map(async (file) => {
-        const number = Number(file.path.match(/chapter_(\d+)\.md$/i)[1]);
-        try {
-          const contentFile = await githubFetch(base + "/contents/" + file.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(rewriteBranchName), token);
-          const markdown = Buffer.from((contentFile.content || "").replace(/\s/g, ""), "base64").toString("utf8");
-          const heading = markdown.match(/^#\s+(?:Chapter\s+\d+\s*[:—-]?\s*)?(.+)$/mi);
-          return [number, { title: heading ? heading[1].trim() : "Chapter " + number, pov: "Not listed in README", relativePath: file.path.slice(rewriteRoot.length) }];
-        } catch {
-          return [number, { title: "Chapter " + number, pov: "Not listed in README", relativePath: file.path.slice(rewriteRoot.length) }];
-        }
-      }));
-      fallbackTitles.forEach(([number, metadata]) => chapterMetadata.set(number, metadata));
-      const rewriteChapters = rewriteFiles.map((file) => {
-        const number = Number(file.path.match(/chapter_(\d+)\.md$/i)[1]);
-        const metadata = chapterMetadata.get(number) || {};
-        const arc = file.path.slice(rewriteRoot.length).split("/")[0];
-        return {
-          number,
-          title: metadata.title || "Chapter " + number,
-          pov: metadata.pov || "Not listed in README",
-          arcId: arc,
-          arcTitle: arcLabels[arc] || arc.replace(/^arc\d+-/, "").replace(/-/g, " "),
-          book: number <= 55 ? 1 : 2,
-          path: file.path,
-          sha: file.sha,
-          url: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/blob/" + rewriteBranchName + "/" + file.path.split("/").map(encodeURIComponent).join("/"),
-          ref: rewriteBranchName,
-          draft: true
-        };
-      }).sort((a, b) => a.number - b.number);
-      rewriteDrafts = {
-        branch: rewriteBranchName,
-        commit: rewriteBranch.commit.sha,
-        updatedAt: rewriteBranch.commit.commit && rewriteBranch.commit.commit.committer && rewriteBranch.commit.commit.committer.date,
-        root: rewriteRoot,
-        chapters: rewriteChapters,
-        total: rewriteChapters.length,
-        book1Count: rewriteChapters.filter((chapter) => chapter.book === 1).length,
-        book2Count: rewriteChapters.filter((chapter) => chapter.book === 2).length,
-        arcs: [...new Set(rewriteChapters.map((chapter) => chapter.arcId))]
-      };
-    }
     if (tree.truncated) throw new Error("GitHub returned a truncated manuscript tree. Refresh again before using incomplete data.");
     const register = Buffer.from(registerFile.content, "base64").toString("utf8");
     const files = Array.isArray(tree.tree) ? tree.tree : [];
@@ -218,8 +136,7 @@ module.exports = async function handler(req, res) {
         chapters,
         releaseEvidence: registerRow || "",
         repositoryUrl: "https://github.com/" + OWNER + "/" + NOVELS_REPO + "/tree/main/" + row.storagePath,
-        universes: row.universes || [],
-        rewriteDrafts: row.projectId === "naruto-the-world-madara-could-not-control" ? rewriteDrafts : null
+        universes: row.universes || []
       };
     });
     const universeRecords = Array.isArray(universeIndex.universes) ? universeIndex.universes : [];
