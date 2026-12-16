@@ -92,3 +92,23 @@
 .universe-library-card .universe-linked{margin-top:2px}
 .universe-library-card .universe-project-link{display:inline-block;cursor:default}
 @media(max-width:600px){.universe-library-card{padding:15px}.universe-overview-mark{width:72px;min-height:92px;font-size:38px}}
+
+/* Read-only rewrite draft review */
+.rewrite-warning{border-color:var(--border);margin-bottom:16px}
+.rewrite-warning-title{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.rewrite-warning h3{margin:4px 0 7px;font:700 16px Manrope}
+.rewrite-warning p{font-size:11px;line-height:1.65;color:var(--muted);max-width:850px}
+.rewrite-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.rewrite-counts>div{padding:12px;border-radius:9px;background:var(--paper);display:flex;flex-direction:column;gap:4px}
+.rewrite-counts strong{font:800 22px Manrope}
+.rewrite-counts small{font-size:10px;color:var(--muted)}
+.rewrite-book-heading{display:flex;align-items:baseline;gap:10px;margin:22px 0 10px;font:800 17px Manrope}
+.rewrite-book-heading span{font:500 10px var(--font-body);color:var(--muted)}
+.rewrite-arc-panel{margin-bottom:12px}
+.rewrite-chapter-list{display:flex;flex-direction:column}
+.rewrite-chapter-row{width:100%;display:flex;align-items:center;gap:14px;text-align:left;padding:12px 16px;border:0;border-top:1px solid var(--border);background:transparent;color:inherit;cursor:pointer}
+.rewrite-chapter-row:hover{background:var(--paper)}
+.rewrite-chapter-copy{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.rewrite-chapter-copy strong{font-size:12px}
+.rewrite-chapter-copy small{font-size:10px;color:var(--muted)}
+@media(max-width:600px){.rewrite-counts{grid-template-columns:1fr}.rewrite-chapter-row{padding:10px;gap:8px}}
