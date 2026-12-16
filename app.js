@@ -679,14 +679,27 @@ function renderNovelDetail(){
  else{body='<section class="panel resource-panel"><div class="panel-head"><div><h3>'+esc(tabs.find(t=>t[0]===selectedNovelTab)[1])+'</h3><p>Active source documents; archived and research-only files are excluded.</p></div></div>'+renderResourceList(novel,selectedNovelTab)+'</section>';}
  $("#view-content").innerHTML='<div class="novel-detail-top"><button class="back-link" data-back-library>← All novels</button><div class="novel-detail-heading"><div><div class="heading-kicker">NOVEL WORKSPACE</div><h1>'+esc(novel.title)+'</h1><p>'+esc(novel.genre)+'</p></div><div class="novel-workspace-actions"><a class="button secondary small" href="/api/novel-zip?projectId='+encodeURIComponent(novel.projectId||novel.folder)+'">↓ Download ZIP</a><a class="text-link" href="'+esc(novel.repositoryUrl)+'" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div></div><nav class="novel-tabs">'+tabbar+'</nav><div class="novel-tab-content">'+body+'</div>';
  $("#page-title").textContent=novel.title;
- document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;if(selectedNovelTab==="rewrite-drafts"){loadDashboard(true);}else{renderNovelDetail();}}));
+ document.querySelectorAll("[data-novel-tab]").forEach(b=>b.addEventListener("click",()=>{selectedNovelTab=b.dataset.novelTab;if(selectedNovelTab==="rewrite-drafts"){refreshRewriteInventory();}else{renderNovelDetail();}}));
  document.querySelector("[data-back-library]").addEventListener("click",()=>navigate("novels"));
  document.querySelectorAll("[data-read-chapter]").forEach(b=>b.addEventListener("click",()=>{const ch=novel.chapters.find(x=>x.number===Number(b.dataset.readChapter));if(ch)openChapterReader({...ch,novel});}));
  document.querySelectorAll("[data-read-rewrite]").forEach(b=>b.addEventListener("click",()=>{const drafts=novel.rewriteDrafts;if(!drafts)return;const ch=drafts.chapters.find(x=>x.number===Number(b.dataset.readRewrite));if(ch)openChapterReader({...ch,projectId:novel.projectId,novel:{title:"Uchiha Sovereign · Rewrite Drafts",chapters:drafts.chapters}});}));
- const refreshRewrite=$("#refresh-rewrite-drafts");if(refreshRewrite)refreshRewrite.addEventListener("click",()=>loadDashboard(true));
+ const refreshRewrite=$("#refresh-rewrite-drafts");if(refreshRewrite)refreshRewrite.addEventListener("click",refreshRewriteInventory);
  document.querySelectorAll("[data-chapter-approval],[data-chapter-scheduled],[data-chapter-release]").forEach(b=>b.addEventListener("click",()=>toggleChapterFlag(novel,Number(b.dataset.number),b.hasAttribute("data-chapter-approval")?"approval":b.hasAttribute("data-chapter-scheduled")?"scheduled":"release")));
  document.querySelectorAll("[data-read-document]").forEach(b=>b.addEventListener("click",()=>openNovelDocument(b.dataset.readDocument)));
  document.querySelectorAll("[data-edit-contract]").forEach(b=>b.addEventListener("click",()=>openContractEditor(b.dataset.editContract)));
+}
+async function refreshRewriteInventory() {
+ const button=$("#refresh-rewrite-drafts");
+ if(button){button.disabled=true;button.textContent="Refreshing…";}
+ try {
+  dashboard=await request("/api/dashboard");
+  renderNovelDetail();
+ } catch(error) {
+  toast("Could not refresh rewrite branch: "+error.message);
+ } finally {
+  const refreshed=$("#refresh-rewrite-drafts");
+  if(refreshed){refreshed.disabled=false;refreshed.textContent="Refresh branch inventory";}
+ }
 }
 function renderRewriteDrafts(novel) {
  const drafts=novel.rewriteDrafts;
