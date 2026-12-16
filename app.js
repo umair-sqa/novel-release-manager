@@ -69,6 +69,7 @@ async function init() {
     if (!session.authenticated) return showLogin();
     showApp();
     await loadDashboard();
+    await restoreReaderFromLocation();
   } catch {
     showLogin("Unable to connect to the dashboard service. Refresh and try again.");
   }
@@ -472,15 +473,77 @@ function renderMarkdown(markdown) {
   return output.join("\n");
 }
 
-async function openChapterReader(chapter) {
+function readerLocation(chapter) {
+  const params = new URLSearchParams();
+  params.set("novel", chapter.projectId || chapter.novel.projectId || chapter.novel.folder);
+  params.set("tab", chapter.ref ? "rewrite-drafts" : "chapters");
+  params.set("reader", String(chapter.number));
+  return location.pathname + "?" + params.toString();
+}
+function readerBaseLocation(chapter) {
+  const params = new URLSearchParams();
+  params.set("novel", chapter.projectId || chapter.novel.projectId || chapter.novel.folder);
+  params.set("tab", chapter.ref ? "rewrite-drafts" : "chapters");
+  return location.pathname + "?" + params.toString();
+}
+function closeChapterReader() {
+  if (!readerChapter) return;
+  const chapter = readerChapter;
+  history.replaceState({ reader: false }, "", readerBaseLocation(chapter));
+  readerChapter = null;
+  document.querySelector("#reader-page")?.remove();
+  document.body.classList.remove("reader-open");
+  selectedNovelSlug = chapter.projectId || chapter.novel.projectId || chapter.novel.folder;
+  selectedNovelTab = chapter.ref ? "rewrite-drafts" : "chapters";
+  currentView = "novel-detail";
+  renderNovelDetail();
+}
+async function restoreReaderFromLocation() {
+  const params = new URLSearchParams(location.search);
+  const number = Number(params.get("reader"));
+  if (!number) {
+    const novelId = params.get("novel"), tab = params.get("tab");
+    if (novelId && tab) {
+      selectedNovelSlug = novelId;
+      selectedNovelTab = tab;
+      currentView = "novel-detail";
+      renderNovelDetail();
+    }
+    return;
+  }
+  const novelId = params.get("novel");
+  const novel = dashboard?.novels?.find(item => item.projectId === novelId || item.folder === novelId);
+  if (!novel) return;
+  selectedNovelSlug = novel.projectId || novel.folder;
+  const tab = params.get("tab") || "chapters";
+  selectedNovelTab = tab;
+  currentView = "novel-detail";
+  let chapter;
+  if (tab === "rewrite-drafts") {
+    const drafts = await request("/api/rewrite-drafts");
+    novel.rewriteDrafts = drafts;
+    const item = drafts.chapters.find(entry => entry.number === number);
+    if (item) chapter = { ...item, projectId: novel.projectId, commit: drafts.commit, novel: { title: "Uchiha Sovereign · Rewrite Drafts", projectId: novel.projectId, chapters: drafts.chapters } };
+  } else {
+    const item = novel.chapters.find(entry => entry.number === number);
+    if (item) chapter = { ...item, novel };
+  }
+  if (chapter) await openChapterReader(chapter, { push: false });
+  else renderNovelDetail();
+}
+async function openChapterReader(chapter, options = {}) {
   readerChapter = chapter;
-  const modal = document.querySelector("#modal-backdrop .modal");
-  modal.classList.add("reader-modal");
-  $("#modal-foot").style.display = "none";
-  $("#modal-title").textContent = "Chapter " + chapter.number + " · " + chapter.title;
-  $("#modal-eyebrow").textContent = (chapter.ref ? "UCHIHA SOVEREIGN · REWRITE DRAFT" : chapter.novel.title.toUpperCase() + " · MANUSCRIPT READER");
-  $("#modal-content").innerHTML = '<div class="reader-loading"><div class="spinner"></div><span>Fetching the canonical chapter from GitHub…</span></div>';
-  $("#modal-backdrop").classList.remove("hidden");
+  selectedNovelSlug = chapter.projectId || chapter.novel.projectId || chapter.novel.folder;
+  selectedNovelTab = chapter.ref ? "rewrite-drafts" : "chapters";
+  if (options.push !== false) history.pushState({ reader: true }, "", readerLocation(chapter));
+  document.querySelector("#reader-page")?.remove();
+  document.body.classList.add("reader-open");
+  const page = document.createElement("main");
+  page.id = "reader-page";
+  page.className = "reader-page";
+  page.innerHTML = '<header class="reader-page-head"><div><div class="eyebrow">' + (chapter.ref ? "UCHIHA SOVEREIGN · REWRITE DRAFT" : esc(chapter.novel.title.toUpperCase() + " · MANUSCRIPT READER")) + '</div><h1>Chapter ' + String(chapter.number).padStart(3, "0") + ' · ' + esc(chapter.title) + '</h1></div><button class="icon-button" id="reader-close" aria-label="Back to chapters">×</button></header><div class="reader-page-content"><div class="reader-loading"><div class="spinner"></div><span>Fetching the canonical chapter from GitHub…</span></div></div>';
+  document.body.append(page);
+  page.querySelector("#reader-close").addEventListener("click", closeChapterReader);
   try {
     const chapterRef = chapter.ref || "main";
     const projectQuery = chapter.projectId ? "&projectId=" + encodeURIComponent(chapter.projectId) : "";
@@ -489,21 +552,35 @@ async function openChapterReader(chapter) {
     if (!readerChapter || readerChapter.path !== chapter.path) return;
     const words = data.content.trim() ? data.content.trim().split(/\s+/).length : 0;
     const chapters = chapter.novel.chapters.slice().sort((a, b) => a.number - b.number);
-    const index = chapters.findIndex((item) => item.path === chapter.path);
+    const index = chapters.findIndex(item => item.path === chapter.path);
     const previous = index > 0 ? chapters[index - 1] : null;
     const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : null;
-    $("#modal-title").textContent = "Chapter " + String(chapter.number).padStart(3, "0") + " · " + chapter.title;
-    $("#modal-content").innerHTML =
+    const host = page.querySelector(".reader-page-content");
+    host.innerHTML =
       '<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">' + (chapter.ref ? "DRAFT · " + esc(chapter.ref) : "GITHUB · MAIN") + '</span><span>' + words.toLocaleString() + ' words</span><span>' + Math.max(1, Math.ceil(words / 220)) + ' min read</span></div><a class="text-link" href="' + esc(data.url) + '" target="_blank" rel="noopener noreferrer">Open source ↗</a></div>' +
       '<article class="reader-body">' + renderMarkdown(data.content) + '</article>' +
-      '<div class="reader-navigation"><button class="button secondary small" id="reader-previous" ' + (previous ? "" : "disabled") + '>← Previous chapter</button><span>' + String(index + 1) + ' of ' + chapters.length + '</span><button class="button secondary small" id="reader-next" ' + (next ? "" : "disabled") + '>Next chapter →</button></div>';
-    $("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, projectId: chapter.projectId, commit: chapter.commit, novel: chapter.novel }); });
-    $("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, projectId: chapter.projectId, commit: chapter.commit, novel: chapter.novel }); });
+      '<nav class="reader-navigation"><button class="button secondary small" id="reader-previous" ' + (previous ? "" : "disabled") + '>← Previous chapter</button><span>' + String(index + 1) + ' of ' + chapters.length + '</span><button class="button secondary small" id="reader-next" ' + (next ? "" : "disabled") + '>Next chapter →</button></nav>';
+    host.querySelector("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, projectId: chapter.projectId, commit: chapter.commit, novel: chapter.novel }); });
+    host.querySelector("#reader-next").addEventListener("click", () => { if (next) openChapterReader({ ...next, projectId: chapter.projectId, commit: chapter.commit, novel: chapter.novel }); });
   } catch (error) {
     if (!readerChapter || readerChapter.path !== chapter.path) return;
-    $("#modal-content").innerHTML = '<div class="reader-error"><strong>Could not load this chapter</strong><p>' + esc(error.message) + '</p><a href="' + esc(chapter.url) + '" target="_blank" rel="noopener noreferrer">Open the chapter on GitHub ↗</a></div>';
+    page.querySelector(".reader-page-content").innerHTML = '<div class="reader-error"><strong>Could not load this chapter</strong><p>' + esc(error.message) + '</p><a href="' + esc(chapter.url) + '" target="_blank" rel="noopener noreferrer">Open the chapter on GitHub ↗</a></div>';
   }
 }
+window.addEventListener("popstate", () => {
+  const params = new URLSearchParams(location.search);
+  if (params.has("reader")) restoreReaderFromLocation();
+  else if (readerChapter) {
+    const chapter = readerChapter;
+    readerChapter = null;
+    document.querySelector("#reader-page")?.remove();
+    document.body.classList.remove("reader-open");
+    selectedNovelSlug = params.get("novel") || chapter.projectId || chapter.novel.folder;
+    selectedNovelTab = params.get("tab") || (chapter.ref ? "rewrite-drafts" : "chapters");
+    currentView = "novel-detail";
+    renderNovelDetail();
+  }
+});
 
 function renderPipeline() {
   const columns = [
