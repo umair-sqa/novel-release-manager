@@ -522,8 +522,21 @@ async function restoreReaderFromLocation() {
   if (tab === "rewrite-drafts") {
     const drafts = await request("/api/rewrite-drafts");
     novel.rewriteDrafts = drafts;
-    const item = drafts.chapters.find(entry => entry.number === number);
-    if (item) chapter = { ...item, projectId: novel.projectId, commit: drafts.commit, novel: { title: "Uchiha Sovereign · Rewrite Drafts", projectId: novel.projectId, chapters: drafts.chapters } };
+    const item = drafts.chapters.find(entry => entry.number === number) ||
+      (drafts.latestReviewChapter && drafts.latestReviewChapter.number === number ? drafts.latestReviewChapter : null);
+    if (item) {
+      const reviewDraft = item.reviewDraft === true;
+      chapter = {
+        ...item,
+        projectId: novel.projectId,
+        commit: reviewDraft ? undefined : drafts.commit,
+        novel: {
+          title: reviewDraft ? "Uchiha Sovereign · Latest Review Draft" : "Uchiha Sovereign · Rewrite Drafts",
+          projectId: novel.projectId,
+          chapters: reviewDraft ? [item] : drafts.chapters
+        }
+      };
+    }
   } else {
     const item = novel.chapters.find(entry => entry.number === number);
     if (item) chapter = { ...item, novel };
@@ -541,7 +554,7 @@ async function openChapterReader(chapter, options = {}) {
   const page = document.createElement("main");
   page.id = "reader-page";
   page.className = "reader-page";
-  page.innerHTML = '<header class="reader-page-head"><div><div class="eyebrow">' + (chapter.ref ? "UCHIHA SOVEREIGN · REWRITE DRAFT" : esc(chapter.novel.title.toUpperCase() + " · MANUSCRIPT READER")) + '</div><h1>Chapter ' + String(chapter.number).padStart(3, "0") + ' · ' + esc(chapter.title) + '</h1></div><button class="icon-button" id="reader-close" aria-label="Back to chapters">×</button></header><div class="reader-page-content"><div class="reader-loading"><div class="spinner"></div><span>Fetching the canonical chapter from GitHub…</span></div></div>';
+  page.innerHTML = '<header class="reader-page-head"><div><div class="eyebrow">' + (chapter.reviewDraft ? "UCHIHA SOVEREIGN · REVIEW DRAFT" : chapter.ref ? "UCHIHA SOVEREIGN · REWRITE DRAFT" : esc(chapter.novel.title.toUpperCase() + " · MANUSCRIPT READER")) + '</div><h1>Chapter ' + String(chapter.number).padStart(3, "0") + ' · ' + esc(chapter.title) + '</h1></div><button class="icon-button" id="reader-close" aria-label="Back to chapters">×</button></header><div class="reader-page-content"><div class="reader-loading"><div class="spinner"></div><span>Fetching the read-only chapter from GitHub…</span></div></div>';
   document.body.append(page);
   page.querySelector("#reader-close").addEventListener("click", closeChapterReader);
   try {
@@ -557,7 +570,7 @@ async function openChapterReader(chapter, options = {}) {
     const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : null;
     const host = page.querySelector(".reader-page-content");
     host.innerHTML =
-      '<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">' + (chapter.ref ? "DRAFT · " + esc(chapter.ref) : "GITHUB · MAIN") + '</span><span>' + words.toLocaleString() + ' words</span><span>' + Math.max(1, Math.ceil(words / 220)) + ' min read</span></div><a class="text-link" href="' + esc(data.url) + '" target="_blank" rel="noopener noreferrer">Open source ↗</a></div>' +
+      '<div class="reader-toolbar"><div class="reader-meta"><span class="pill blue">' + (chapter.reviewDraft ? "REVIEW DRAFT · NOT CANONICAL" : chapter.ref ? "DRAFT · " + esc(chapter.ref) : "GITHUB · MAIN") + '</span><span>' + words.toLocaleString() + ' words</span><span>' + Math.max(1, Math.ceil(words / 220)) + ' min read</span></div><a class="text-link" href="' + esc(data.url) + '" target="_blank" rel="noopener noreferrer">Open source ↗</a></div>' +
       '<article class="reader-body">' + renderMarkdown(data.content) + '</article>' +
       '<nav class="reader-navigation"><button class="button secondary small" id="reader-previous" ' + (previous ? "" : "disabled") + '>← Previous chapter</button><span>' + String(index + 1) + ' of ' + chapters.length + '</span><button class="button secondary small" id="reader-next" ' + (next ? "" : "disabled") + '>Next chapter →</button></nav>';
     host.querySelector("#reader-previous").addEventListener("click", () => { if (previous) openChapterReader({ ...previous, projectId: chapter.projectId, commit: chapter.commit, novel: chapter.novel }); });
@@ -766,6 +779,7 @@ function renderNovelDetail(){
  document.querySelector("[data-back-library]").addEventListener("click",()=>navigate("novels"));
  document.querySelectorAll("[data-read-chapter]").forEach(b=>b.addEventListener("click",()=>{const ch=novel.chapters.find(x=>x.number===Number(b.dataset.readChapter));if(ch)openChapterReader({...ch,novel});}));
  document.querySelectorAll("[data-read-rewrite]").forEach(b=>b.addEventListener("click",()=>{const drafts=novel.rewriteDrafts;if(!drafts)return;const ch=drafts.chapters.find(x=>x.number===Number(b.dataset.readRewrite));if(ch)openChapterReader({...ch,projectId:novel.projectId,commit:drafts.commit,novel:{title:"Uchiha Sovereign · Rewrite Drafts",chapters:drafts.chapters}});}));
+ document.querySelectorAll("[data-read-review]").forEach(b=>b.addEventListener("click",()=>{const review=novel.rewriteDrafts?.latestReviewChapter;if(review)openChapterReader({...review,projectId:novel.projectId,novel:{title:"Uchiha Sovereign · Latest Review Draft",projectId:novel.projectId,chapters:[review]}});}));
  const refreshRewrite=$("#refresh-rewrite-drafts");if(refreshRewrite)refreshRewrite.addEventListener("click",refreshRewriteInventory);
  document.querySelectorAll("[data-chapter-approval],[data-chapter-scheduled],[data-chapter-release]").forEach(b=>b.addEventListener("click",()=>toggleChapterFlag(novel,Number(b.dataset.number),b.hasAttribute("data-chapter-approval")?"approval":b.hasAttribute("data-chapter-scheduled")?"scheduled":"release")));
  document.querySelectorAll("[data-read-document]").forEach(b=>b.addEventListener("click",()=>openNovelDocument(b.dataset.readDocument)));
@@ -794,6 +808,8 @@ function renderRewriteDrafts(novel) {
  const drafts=novel.rewriteDrafts;
  if(!drafts)return '<section class="panel"><div class="empty-state"><strong>Rewrite branch unavailable</strong>The live branch inventory could not be loaded. Refresh GitHub sync and try again.</div></section>';
  const book1=drafts.chapters.filter(ch=>ch.book===1),book2=drafts.chapters.filter(ch=>ch.book===2);
+ const latestReview=drafts.latestReviewChapter;
+ const latestReviewPanel=latestReview?'<section class="panel rewrite-arc-panel"><div class="panel-head"><div><h3>Latest reviewed chapter</h3><p>'+esc(latestReview.arcTitle)+' · Chapter '+latestReview.number+'</p></div><span class="pill amber">REVIEW DRAFT</span></div><div class="panel-body"><div class="rewrite-chapter-list"><button class="rewrite-chapter-row" type="button" data-read-review="'+latestReview.number+'"><span class="toc-number">CHAPTER '+String(latestReview.number).padStart(3,"0")+'</span><span class="rewrite-chapter-copy"><strong>'+esc(latestReview.title)+'</strong><small>'+latestReview.words.toLocaleString()+' words · '+esc(latestReview.sourceLabel)+' · Not canonical</small></span><span class="resource-open">Read →</span></button></div><p class="muted small-copy">This is a read-only review copy stored in the manager. It does not alter the canonical manuscript, author approval, release schedule or WebNovel publication state.</p></div></section>':'';
  const groups=(items)=>[...new Set(items.map(ch=>ch.arcId))].map(arcId=>{
   const chapters=items.filter(ch=>ch.arcId===arcId);
   return '<section class="panel rewrite-arc-panel"><div class="panel-head"><div><h3>'+esc(chapters[0].arcTitle)+'</h3><p>'+chapters.length+' draft chapters</p></div></div><div class="rewrite-chapter-list">'+chapters.map(ch=>
@@ -801,7 +817,7 @@ function renderRewriteDrafts(novel) {
   ).join("")+'</div></section>';
  }).join("");
  return '<div id="rewrite-drafts-content"><section class="panel rewrite-warning"><div class="panel-body"><div class="rewrite-warning-title"><span class="pill amber">READ-ONLY DRAFTS</span><span class="pill blue">Branch: '+esc(drafts.branch)+'</span></div><h3>Uchiha Sovereign · Rewrite review</h3><p>These chapters are read directly from the rewrite branch. They are not part of the canonical 07-CHAPTERS manuscript and have no approval, release or publication status in this manager.</p><div class="rewrite-counts"><div><strong>'+book1.length+'</strong><small>Book 1 · Chapters 1–55</small></div><div><strong>'+book2.length+'</strong><small>Book 2 · Chapter 56 onward</small></div><div><strong>'+drafts.total+'</strong><small>Live draft files</small></div></div><p class="muted small-copy">Branch head: <code>'+esc(drafts.commit.slice(0,7))+'</code> · Last commit: '+esc(drafts.updatedAt||"Not available")+'</p><button class="button secondary small" id="refresh-rewrite-drafts">Refresh branch inventory</button></div></section>' +
- ' <div id="rewrite-draft-books"><h2 class="rewrite-book-heading">Book 1 <span>Chapters 1–55</span></h2>'+(book1.length?groups(book1):'<div class="panel empty-state">No Book 1 draft files found.</div>')+
+ latestReviewPanel + ' <div id="rewrite-draft-books"><h2 class="rewrite-book-heading">Book 1 <span>Chapters 1–55</span></h2>'+(book1.length?groups(book1):'<div class="panel empty-state">No Book 1 draft files found.</div>')+
  '<h2 class="rewrite-book-heading">Book 2 <span>Chapter 56 onward</span></h2>'+(book2.length?groups(book2):'<div class="panel empty-state">No Book 2 draft files found yet.</div>')+'</div></div>';
 }
 function renderNovelChapters(novel){
