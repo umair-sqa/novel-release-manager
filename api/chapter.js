@@ -23,7 +23,19 @@ module.exports = async function handler(req, res) {
     let projectId;
     let sourceUrl;
     let titleFromPath;
-    if (ref === rewriteBranch) {
+    if (ref === "manager-review") {
+      const requested = String(query.path || "");
+      const requestedProject = String(query.projectId || "");
+      const reviewPath = "review-drafts/uchiha-sovereign/chapter-336-the-mark.md";
+      if (requestedProject !== "naruto-the-world-madara-could-not-control" || requested !== reviewPath) {
+        return json(res, 400, { error: "Only the registered Uchiha Sovereign Chapter 336 review draft can be read." });
+      }
+      filePath = reviewPath;
+      projectId = requestedProject;
+      titleFromPath = "The Mark";
+      sourceUrl = "https://api.github.com/repos/umair-sqa/novel-release-manager/contents/" +
+        reviewPath.split("/").map(encodeURIComponent).join("/") + "?ref=main";
+    } else if (ref === rewriteBranch) {
       const requested = String(query.path || "");
       const requestedProject = String(query.projectId || "");
       const match = requested.match(/^01-FANFICTION\/naruto-the-world-madara-could-not-control\/_pipeline\/rewrite\/book1\/(arc\d{2}-[a-z0-9-]+)\/chapter_(\d{2})\.md$/i);
