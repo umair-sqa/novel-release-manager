@@ -83,6 +83,29 @@ module.exports = async function handler(req, res) {
       };
     }).sort((a, b) => a.number - b.number);
 
+    const reviewPath = "review-drafts/uchiha-sovereign/chapter-336-the-mark.md";
+    const reviewBase = "https://api.github.com/repos/" + OWNER + "/novel-release-manager";
+    const reviewFile = await githubFetch(reviewBase + "/contents/" + reviewPath.split("/").map(encodeURIComponent).join("/") + "?ref=main", token);
+    if (reviewFile.type !== "file" || reviewFile.encoding !== "base64" || typeof reviewFile.content !== "string") {
+      throw new Error("GitHub did not return the latest Uchiha Sovereign review draft.");
+    }
+    const reviewContent = decode(reviewFile);
+    const latestReviewChapter = {
+      number: 336,
+      title: "The Mark",
+      arcId: "arc22-scouts",
+      arcTitle: "Arc 22 · Scouts",
+      pov: "Toki",
+      path: reviewPath,
+      sha: reviewFile.sha,
+      url: "https://github.com/umair-sqa/novel-release-manager/blob/main/" + reviewPath,
+      ref: "manager-review",
+      draft: true,
+      reviewDraft: true,
+      sourceLabel: "Arc 22 review manuscript",
+      words: reviewContent.trim() ? reviewContent.trim().split(/\\s+/).length : 0
+    };
+
     const payload = {
       projectId: PROJECT_ID,
       branch: BRANCH,
@@ -90,7 +113,8 @@ module.exports = async function handler(req, res) {
       total: chapters.length,
       book1Count: chapters.filter((chapter) => chapter.book === 1).length,
       book2Count: chapters.filter((chapter) => chapter.book === 2).length,
-      chapters
+      chapters,
+      latestReviewChapter
     };
     inventoryCache.set(commit, { payload, expiresAt: Date.now() + CACHE_TTL_MS });
     res.setHeader("Cache-Control", "private, max-age=300");
