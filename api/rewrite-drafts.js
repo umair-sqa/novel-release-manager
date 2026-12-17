@@ -103,7 +103,7 @@ module.exports = async function handler(req, res) {
       draft: true,
       reviewDraft: true,
       sourceLabel: "Arc 22 review manuscript",
-      words: reviewContent.trim() ? reviewContent.trim().split(/\\s+/).length : 0
+      words: reviewContent.trim() ? reviewContent.trim().split(/\s+/).length : 0
     };
 
     const payload = {
