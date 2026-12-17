@@ -28,3 +28,9 @@ Recommended token repository access:
 - `novel-release-manager`: Contents read and write.
 
 The dashboard deliberately distinguishes manuscript presence, editorial gate, author approval, canon promotion, and external publication. A missing WebNovel confirmation is displayed as **Unverified**, not as unpublished.
+
+## Public reader (`/read`)
+
+A public, no-login reading site lives at `/read`. It lists every novel that has at least one chapter toggled **Released** in the dashboard and serves only those chapters' text; approvals, schedules, contracts and activity never leave the server. Data comes from `GET /api/public` (catalog) and `GET /api/public?novel=<id>&chapter=<n>` (one released chapter), cached at the edge for about five minutes.
+
+Releases appear publicly only after the dashboard has saved them to the encrypted GitHub state file. Optionally set `GITHUB_READ_TOKEN` (a read-only fine-grained token) in Vercel to avoid GitHub's anonymous rate limit.

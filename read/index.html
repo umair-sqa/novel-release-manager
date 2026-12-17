@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12100e">
+  <meta name="description" content="Read the latest released chapters.">
+  <title>The Library</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/read/reader.css">
+  <script src="/read/reader.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="#/"><span class="mark">❦</span><span>The Library</span></a>
+    <nav class="topnav">
+      <a href="#/">Stories</a>
+      <button id="settings-toggle" class="icon-btn" aria-label="Reading settings" aria-expanded="false">Aa</button>
+    </nav>
+    <div id="settings" class="settings" hidden>
+      <div class="setting-row"><span>Text size</span><div class="seg"><button data-size="-1" aria-label="Smaller text">A−</button><button data-size="1" aria-label="Larger text">A+</button></div></div>
+      <div class="setting-row"><span>Theme</span><div class="seg"><button data-theme-set="day">Day</button><button data-theme-set="sepia">Sepia</button><button data-theme-set="night">Night</button></div></div>
+    </div>
+  </header>
+  <main id="view" class="view" aria-live="polite"></main>
+  <footer class="footer"><span>New chapters appear here as they are released.</span></footer>
+</body>
+</html>
